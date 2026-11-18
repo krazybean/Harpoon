@@ -488,19 +488,85 @@ class Run:
         return 0 if ok else 1
 
 
-def teardown(a):
-    """Remove only what carries the test application's id (read from the evidence report), by exact id, after printing it."""
+def docker_run(*args):
+    """One docker call on the Harpoon context: (returncode, stdout). Replaced in tests."""
+    p = subprocess.run(["docker", "--context", "harpoon", *args], capture_output=True, text=True, timeout=120)
+    return p.returncode, p.stdout
+
+
+def _inspect(run, kind, ids):
+    if not ids: return []
+    rc, out = run(*kind, "inspect", *ids) if kind else run("inspect", *ids)
+    if rc != 0: raise RuntimeError(f"docker inspect failed: rc={rc}")
+    return json.loads(out)
+
+
+def plan_teardown(app, run=docker_run):
+    """What `teardown` would remove for the test application `app`: (containers, images, problems), all by FULL id.
+    Dry run and --yes both use this and nothing else. A container is ours only if its app label is exactly `app`, it carries the
+    managed label, and its name is exactly hp-<its deployment label>[-restored|-pre]; a name alone never selects anything. Any container or
+    image that matches the application but not these rules is a PROBLEM, and a plan with a problem removes nothing."""
+    problems, containers, images = [], [], []
+    rc, out = run("ps", "-aq", "--no-trunc")
+    if rc != 0: raise RuntimeError(f"docker ps failed: rc={rc}")
+    everything = _inspect(run, None, out.split())
+    ours = set()
+    for c in everything:
+        labels = c["Config"].get("Labels") or {}
+        name = c["Name"].lstrip("/")
+        if labels.get("io.harpoon.app") != app: continue
+        dep = labels.get("io.harpoon.deployment", "")
+        if labels.get("io.harpoon.managed") != "true" or not dep or name not in (f"hp-{dep}", f"hp-{dep}-restored", f"hp-{dep}-pre"):
+            problems.append(f"container {c['Id'][:12]} ({name}) carries the application's label but is not named for its deployment label: not touched")
+        elif c.get("Mounts"):
+            problems.append(f"container {c['Id'][:12]} ({name}) has mounts: not touched")
+        else:
+            containers.append({"id": c["Id"], "name": name, "app": app, "deployment": dep, "running": bool(c["State"]["Running"]), "image": c["Image"]})
+            ours.add(c["Id"])
+    rc, out = run("images", "-aq", "--no-trunc")
+    if rc != 0: raise RuntimeError(f"docker images failed: rc={rc}")
+    for i in _inspect(run, ("image",), sorted(set(out.split()))):
+        tags, labels = i.get("RepoTags") or [], (i.get("Config") or {}).get("Labels") or {}
+        mine = [t for t in tags if t.startswith(f"harpoon/{app.lower()}:")]
+        if not mine: continue
+        if len(mine) != len(tags) or i.get("RepoDigests") or labels.get("io.harpoon.app") != app:
+            problems.append(f"image {i['Id'][7:19]} ({tags}) is tagged like the application's but is not exclusively its own: not touched")
+            continue
+        users = [c["Name"].lstrip("/") for c in everything if c["Image"] == i["Id"] and c["Id"] not in ours]
+        if users: problems.append(f"image {i['Id'][7:19]} is also used by {users}: not touched")
+        else: images.append({"id": i["Id"], "tags": tags})
+    return containers, images, problems
+
+
+def teardown(a, run=docker_run, out=print):
+    """Remove only what carries the test application's id (read from the evidence report), by exact full id, after printing it.
+    Containers are stopped (not killed) and removed without force; images are removed without force. Each id is re-verified immediately
+    before it is touched, and the first mismatch stops everything."""
     rep = json.loads((pathlib.Path(a.out) / "report.json").read_text())
     app = next(r["app"] for r in rep if r.get("app"))
-    d = lambda *x: subprocess.run(["docker", "--context", "harpoon", *x], capture_output=True, text=True).stdout
-    cs = [l.split() for l in d("ps", "-aq", "--filter", f"label=io.harpoon.app={app}", "--format", "{{.ID}} {{.Names}} {{.Label \"io.harpoon.app\"}}").splitlines()]
-    imgs = [l.split() for l in d("images", "-a", "--format", "{{.ID}} {{.Repository}}").splitlines() if l.split()[1].startswith(f"harpoon/{app.lower()}")]
-    print("containers to remove:", cs, "\nimages to remove:", imgs)
-    if not a.yes: print("dry run; add --yes"); return 0
-    for c in cs:
-        assert c[2] == app and c[1].startswith("hp-dep_"), c
-        print(d("rm", "-f", c[0]).strip())
-    for i in imgs: print(d("rmi", i[0]).strip())
+    containers, images, problems = plan_teardown(app, run)
+    out(f"application {app}")
+    for c in containers: out(f"  container {c['id']} {c['name']} {'running' if c['running'] else 'not running'}")
+    for i in images: out(f"  image {i['id']} {i['tags']}")
+    for p in problems: out(f"  PROBLEM: {p}")
+    if problems:
+        out("refused: nothing was removed"); return 3
+    if not a.yes:
+        out("dry run; add --yes"); return 0
+    for c in containers:
+        again, _, bad = plan_teardown(app, run)
+        if bad or c["id"] not in {x["id"] for x in again}:
+            out(f"refused: {c['id'][:12]} no longer verifies; stopping with the rest untouched"); return 3
+        if c["running"]:
+            rc, _ = run("stop", "-t", "10", c["id"])
+            if rc != 0: out(f"stop failed for {c['id'][:12]}"); return 4
+        rc, _ = run("rm", c["id"])
+        out(f"removed container {c['id'][:12]}" if rc == 0 else f"rm failed for {c['id'][:12]}")
+        if rc != 0: return 4
+    for i in images:
+        rc, _ = run("rmi", i["id"])
+        out(f"removed image {i['id'][7:19]}" if rc == 0 else f"rmi refused for {i['id'][7:19]} (still in use?)")
+        if rc != 0: return 4
     return 0
 
 
