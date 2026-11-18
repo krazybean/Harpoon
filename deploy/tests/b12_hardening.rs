@@ -279,6 +279,61 @@ fn a_restoration_that_did_not_start_anything_changes_nothing_about_who_serves() 
 }
 
 #[test]
+fn a_container_left_by_a_failed_restoration_belongs_to_the_release_but_does_not_serve_it() {
+    // evidence: ~/harpoon-acceptance-20261117-174808 (a restoration whose start was refused left a created, never-started container that
+    // teardown, cleanup-releases and reconcile all passed over)
+    let mut w = world();
+    let (prev, ledger) = previous_release(&w);
+    let mut d = candidate(&mut w);
+    let mut b = FakeBackend::new(w.clock.clone())
+        .with_runtime(FakeRuntime::world())
+        .fail_final_check("503")
+        .restore_with(RestoreResult::Failed(Reason::StartFailed), 10);
+    let r = run_deployment_with(
+        &mut d,
+        &ctx(&w),
+        &mut b,
+        &mut MemoryJournal::new(),
+        &w.clock,
+        &cfg(ledger),
+        &|| false,
+    )
+    .unwrap();
+    assert!(matches!(d.recovery.unwrap().outcome, RecoveryOutcome::RestoreFailed(_)));
+    // the real backend had created the container before Docker refused to start it
+    let name = restored_container_name(&d.id);
+    let mut ledger = r.ledger.clone();
+    for rec in [
+        LedgerRecord::Intent {
+            key: ResourceKey::new(ResourceKind::Container, &name),
+            app: w.app.clone(),
+            deployment: d.id.clone(),
+            disposition: Disposition::Retain,
+            at_ms: 8_000_000_000,
+        },
+        LedgerRecord::Receipt {
+            key: ResourceKey::new(ResourceKind::Container, &name),
+            deployment: d.id.clone(),
+            id: "cid-restored-never-started".into(),
+            at_ms: 8_000_000_001,
+        },
+    ] {
+        ledger.apply(&rec).unwrap();
+    }
+    let deps = [prev, d.clone()];
+    let owners: Vec<_> = containers_of_release(&ledger, &deps, &w.prev_dep)
+        .iter()
+        .map(|e| (e.deployment.clone(), e.key.name.clone()))
+        .collect();
+    assert!(owners.contains(&(d.id.clone(), name)), "{owners:?}");
+    // it still does not serve: nothing started, so the original container is the release's container
+    let sv = serving_release(&ledger, &deps, &w.app).unwrap();
+    assert_eq!(sv.via, ServedBy::Original);
+    // and the failed candidate's own container is never part of the release
+    assert!(!owners.iter().any(|(_, n)| n == &format!("hp-{}", d.id)));
+}
+
+#[test]
 fn a_newer_success_supersedes_a_restored_release_and_a_restoration_supersedes_an_older_success() {
     let mut w = world();
     let (prev, ledger) = previous_release(&w);

@@ -121,7 +121,7 @@ pub fn serving_release(ledger: &Ledger, deployments: &[Deployment], app: &Applic
 }
 
 /// Every container entry that belongs to the release built by `release_dep`: its own, and any that
-/// a restoration created for it. These are what dismantling that release must handle.
+/// a restoration created for it, whether or not that restoration succeeded. These are what dismantling that release must handle.
 pub fn containers_of_release<'a>(
     ledger: &'a Ledger,
     deployments: &[Deployment],
@@ -143,10 +143,15 @@ pub fn containers_of_release<'a>(
                     f.id == e.deployment
                         && f.replaces.as_ref() == Some(&release)
                         && e.key.name == restored_container_name(&f.id)
+                        // A restoration that failed after creating its container (a start refused, a timeout) leaves that container
+                        // recorded, retained and not serving. It is still a container made for this release, so dismantling the release
+                        // removes it; only the ledger entry (this exact name, under the deployment that replaced the release) selects it.
                         && f.recovery.is_some_and(|r| {
                             matches!(
                                 r.outcome,
-                                RecoveryOutcome::Restored | RecoveryOutcome::RestoredUnverified
+                                RecoveryOutcome::Restored
+                                    | RecoveryOutcome::RestoredUnverified
+                                    | RecoveryOutcome::RestoreFailed(_)
                             )
                         })
                 })
