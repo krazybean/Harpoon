@@ -1,6 +1,6 @@
 # Architecture
 
-> **Release reference (2026-11-15):** [v2.0.0-rc.4](releases/v2.0.0-rc.4.md) is the published, signed/notarized **testing prerelease**, while v0.1.1 remains the latest stable release. Milestone sections (M8/M10/M11 and earlier) retain the state measured **at that milestone** and are not current installation or default-setting instructions. See [Installation](installation.md) and [Configuration](configuration.md) for the present user contract.
+> **Release reference (2026-12-01):** [v2.0.0-rc.5](releases/v2.0.0-rc.5.md) is the published, signed/notarized **testing prerelease**, while v0.1.1 remains the latest stable release. Milestone sections (M8/M10/M11 and earlier) retain the state measured **at that milestone** and are not current installation or default-setting instructions. See [Installation](installation.md) and [Configuration](configuration.md) for the present user contract.
 
 This document describes Harpoon's system architecture: its components, the boundaries
 between them, and the data flows that connect them. For scope and acceptance criteria,
@@ -513,7 +513,7 @@ Configured capacity vs guest physical vs guest active vs page cache vs reclaimab
 
 ## Distribution (M11 — historical source-CLI layout)
 
-The `0.1.0-dev` archive and ad-hoc signing details below describe M11, **not** the currently published rc.4 DMG. For rc.4 distribution and Developer ID/notarization, see [Distribution](distribution.md) and [rc.4](releases/v2.0.0-rc.4.md).
+The `0.1.0-dev` archive and ad-hoc signing details below describe M11, **not** the currently published rc.5 DMG. For rc.5 distribution and Developer ID/notarization, see [Distribution](distribution.md) and [rc.5](releases/v2.0.0-rc.5.md).
 
 Relocatable, self-contained macOS installation — no source required after install.
 
