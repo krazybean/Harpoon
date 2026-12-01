@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest an improvement or a missing capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: Please do not include credentials, tokens or private application data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the use case and why it matters.
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Harpoon to do?
+    validations: {required: true}
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead? (optional)
+  - type: input
+    id: version
+    attributes:
+      label: Harpoon version (optional)
+      placeholder: Harpoon 2.0.0-rc.5
