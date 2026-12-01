@@ -50,9 +50,9 @@ runtime checks. Release tooling and the relocatable tarball are documented in
 `VZErrorDomain 1` startup failures remain a known host/Virtualization.framework
 risk; they were characterized, not fixed.
 
-**Current release pointer (2026-11-15):** [`v2.0.0-rc.4`](releases/v2.0.0-rc.4.md) is the
+**Current release pointer (2026-12-01):** [`v2.0.0-rc.5`](releases/v2.0.0-rc.5.md) is the
 published testing prerelease, signed, notarized and stapled; `v0.1.1` remains stable.
-The shipped Apple Silicon runtime passed an isolated smoke test and hard-stop recovery;
+rc.4's Apple Silicon runtime passed an isolated smoke test and hard-stop recovery (rc.5's has not been run in isolation);
 installed desktop acceptance, Intel guest boot, two-Mac 60-cycle reliability, and
 upgrade/rollback remain open. The prior rc.2/rc.3 evidence in this document is
 historical and is not the present release-status authority.

@@ -6,18 +6,18 @@ This is the installation guide for people using a **published Harpoon.app DMG**,
 
 | Release | Use |
 |---|---|
-| [Harpoon v2.0.0-rc.4 universal DMG](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.4) | **Testing prerelease.** Apple Silicon only has been run in acceptance; Intel guest boot remains unverified. |
+| [Harpoon v2.0.0-rc.5 universal DMG](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.5) | **Testing prerelease** (the previous one is [rc.4](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.4)). Apple Silicon is the only target; the packaged desktop and the two-Mac reliability gate are not yet accepted; Intel guest boot remains unverified. |
 | [Harpoon v0.1.1 arm64 DMG](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) | **Latest stable** desktop release, Apple Silicon. |
 
-macOS 12 or later is required for the rc.4 package. You do not need Docker Desktop, Rust, Xcode, Node.js or a source checkout to use the bundled app. The rc.4 **runtime** passed isolated Apple Silicon acceptance, but installation and first launch of the **shipping desktop app** have not been accepted, so treat it as experimental software.
+macOS 12 or later is required for the rc.5 package. You do not need Docker Desktop, Rust, Xcode, Node.js or a source checkout to use the bundled app. The rc.4 **runtime** passed isolated Apple Silicon acceptance (rc.5's has not been run in isolation), and installation and first launch of the **shipping desktop app** have not been accepted, so treat it as experimental software.
 
-## Install rc.4
+## Install rc.5
 
-1. Download [`Harpoon-2.0.0-rc.4-universal.dmg`](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.4/Harpoon-2.0.0-rc.4-universal.dmg) from the GitHub release.
-2. Check `shasum -a 256 Harpoon-2.0.0-rc.4-universal.dmg` against the [published checksum](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.4/SHA256SUMS). Expected: `7dd7cbf2a190f192a886419b1ee84cf38c34ad9f557d0d7c9af8a55e45608d51`. If it differs, stop.
+1. Download [`Harpoon-2.0.0-rc.5-universal.dmg`](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.5/Harpoon-2.0.0-rc.5-universal.dmg) from the GitHub release.
+2. Check `shasum -a 256 Harpoon-2.0.0-rc.5-universal.dmg` against the [published checksum](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.5/SHA256SUMS). Expected: `36f98939b6804562631686961654db4038d6d18d8419a69f7655d146c99a825f`. If it differs, stop.
 3. Open the DMG and copy **Harpoon.app** to **/Applications**.
 4. Launch Harpoon. It may offer to add its bundled `harpoon` and `docker` commands to new Terminal sessions through `/etc/paths.d/harpoon`; this is optional and requires an administrator password. Declining does not prevent using the desktop.
-5. Start the Harpoon runtime from the desktop and check its status. The first image pull requires internet access. Developer ID signing, notarization and stapling were verified for rc.4, so do not disable Gatekeeper to install it.
+5. Start the Harpoon runtime from the desktop and check its status. The first image pull requires internet access. Developer ID signing, notarization and stapling were verified for rc.5, so do not disable Gatekeeper to install it.
 
 ### CLI verification (optional)
 
@@ -40,7 +40,7 @@ Deployments run on this Mac only. They require an attending person; no automatic
 
 ## Data, upgrades and removal
 
-**Back up both support directories before installing rc.4 over an existing Harpoon installation:**
+**Back up both support directories before installing rc.5 over an existing Harpoon installation:**
 
 ```text
 ~/Library/Application Support/Harpoon
@@ -51,7 +51,7 @@ The first holds runtime configuration, persistent guest disk and operational sta
 
 An existing root disk is reused and is never silently replaced merely because a new app version ships. New disks start at 4 GiB logical sparse capacity by default; enlarging one is a grow-only, explicitly confirmed operation which interrupts running containers. It does not reclaim already allocated blocks; `harpoon disk reclaim --yes` requests a guest trim and does not prune Docker data. [Disk configuration and recovery](configuration.md).
 
-**Upgrades and rollback are not verified for rc.4.** Do not infer that a successful new-install smoke test proves a stateful upgrade is safe. Before trying an upgrade or downgrade: stop workloads deliberately, retain verified backups of **both** support directories and any external application data, and be prepared to restore the previous app *and* data together if needed. Older builds can be incompatible with future deployment-journal schema changes; rc.4 reads schema 1 and 2 but does not write schema 2.
+**Upgrades and rollback are not verified for rc.5.** Do not infer that a successful new-install smoke test proves a stateful upgrade is safe. Before trying an upgrade or downgrade: stop workloads deliberately, retain verified backups of **both** support directories and any external application data, and be prepared to restore the previous app *and* data together if needed. Older builds can be incompatible with future deployment-journal schema changes; rc.5 reads schema 1 and 2 but does not write schema 2 (unchanged from rc.4).
 
 To stop using the DMG-installed app, stop the Harpoon runtime, quit the desktop, then remove **Harpoon.app** from Applications. If you accepted the optional Terminal-path integration, an administrator can remove `/etc/paths.d/harpoon` separately. This is **not** a data purge: do not delete either support directory or Keychain secrets unless you've independently verified backups and intend to remove all persistent Harpoon state. The repository's `harpoon/install.sh` and `harpoon/uninstall.sh` describe a separate source/CLI installation path, not an automatic uninstaller for the DMG desktop.
 
