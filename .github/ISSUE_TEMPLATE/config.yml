@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/krazybean/Harpoon/security/advisories/new
+    about: Do not open a public issue for vulnerabilities. Use GitHub Private Vulnerability Reporting.
+  - name: Installation and troubleshooting
+    url: https://github.com/krazybean/Harpoon/blob/main/docs/installation.md
+    about: Install, backup, removal and common problems.

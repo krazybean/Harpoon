@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Harpoon does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post passwords, tokens, API keys, `.env` contents or private application logs.** Redact anything sensitive before pasting.
+        Security vulnerabilities: do not open an issue. Use the private report link on the issue chooser page.
+  - type: input
+    id: version
+    attributes:
+      label: Harpoon version
+      description: Run `harpoon --version`, or use the version of the DMG you installed.
+      placeholder: Harpoon 2.0.0-rc.5
+    validations: {required: true}
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Run `sw_vers -productVersion`.
+      placeholder: "27.0.1"
+    validations: {required: true}
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Mac architecture
+      options: [Apple Silicon (arm64), Intel (x86_64)]
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations: {required: true}
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include exact error text.
+    validations: {required: true}
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (optional)
+      description: Output of `harpoon status` and `harpoon doctor`. Check it for paths, names and secrets before pasting.
+      render: shell
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed credentials, tokens, secrets and private application logs from this report.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
