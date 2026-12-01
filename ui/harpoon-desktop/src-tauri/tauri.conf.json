@@ -1,6 +1,6 @@
 {
   "productName": "Harpoon",
-  "version": "2.0.0-rc.4",
+  "version": "2.0.0-rc.5",
   "identifier": "com.harpoon.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
