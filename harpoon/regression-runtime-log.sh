@@ -162,5 +162,16 @@ grep -q "old run .1" "$NS/harpoon.log.2" 2>/dev/null || fail ".1 did not become 
 grep -q "old run .2" "$NS/harpoon.log.3" 2>/dev/null || fail ".2 did not become .3"
 ! grep -rq "old run .3" "$NS" || fail "the oldest log was not dropped"
 echo "  ok   chain: harpoon.log(.1 .2 .3), oldest dropped, none beyond the limit"
-if [ -f "$NS/runtime.markers" ]; then head -1 "$NS/runtime.markers" | grep -q '^session [0-9]* ' && echo "  ok   the engine wrote its session markers (and a later reader ignores them once that engine has exited)"; else echo "  (the stand-in start never reached the engine's ownership step on this host: markers not checked)"; fi
+
+echo "== the engine itself (no VM: it takes ownership, then stops at a nonexistent kernel) rotates a log that is already over the limit, and keeps session markers"
+guard "engine"
+ns; head -c 70000 /dev/zero | tr '\0' 'o' > "$NS/harpoon.log"; echo "" >> "$NS/harpoon.log"
+env -i PATH=/usr/bin:/bin:/usr/sbin HOME="$HOME" HARPOON_TEST_TMPDIR="$NS" HARPOON_LOG_MAX_BYTES=65536 HARPOON_LOG_KEEP=2 "$BIN" run --kernel /nonexistent/kernel >/dev/null 2>>"$NS/harpoon.log" || true
+[ -f "$NS/harpoon.log.1" ] && head -c 10 "$NS/harpoon.log.1" | grep -q oooooooooo || fail "the engine did not rotate the over-size log into harpoon.log.1"
+head -1 "$NS/harpoon.log" | grep -q HARPOON_LOG_ROTATED || fail "the new log does not begin with HARPOON_LOG_ROTATED: $(head -c 200 "$NS/harpoon.log")"
+grep -q HARPOON_LOCK_ACQUIRED "$NS/harpoon.log.1" || fail "the line written before rotation was activated is not in the history"
+grep -q "isSupported=" "$NS/harpoon.log" || fail "the engine's lines did not follow the redirect into the new log"
+grep -q "config validation failed" "$NS/harpoon.log" || fail "a plain stderr write (not through log()) did not follow the redirect into the new log"
+head -1 "$NS/runtime.markers" | grep -Eq '^session [0-9]+ [0-9.]+$' || fail "the engine did not begin its session markers"
+echo "  ok   rotated at startup size, history in .1, the new log starts with HARPOON_LOG_ROTATED, plain stderr writes followed it, markers begun"
 echo "runtime log: ALL PASSED (behaviour, 10 mutation checks, memory and time at 1 MiB / 100 MiB / 684 MB, built-binary scenarios)"
