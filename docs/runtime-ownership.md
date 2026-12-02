@@ -1,5 +1,7 @@
 # Runtime ownership and admission safety
 
+This page is about what stops a second engine. How the runtime's state is *reported* (including an engine that is alive but unreachable) is [runtime state](runtime-state.md).
+
 This describes what Harpoon guarantees about who owns the persistent VM disk and the runtime namespace, what it does not, and how to
 move from an engine that predates these safeguards. It was written for UC-001: a live engine whose lock file and sockets had vanished
 from `/tmp` while it kept serving, which made every ownership check that depended on those names read "nothing is running".

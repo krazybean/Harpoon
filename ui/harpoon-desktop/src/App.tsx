@@ -26,7 +26,7 @@ import { DiskCapacityNotice } from "./components/DiskCapacityNotice";
 import { ConnectedDiskChip } from "./components/DiskMeter";
 import { useDiskTelemetryPolling } from "./hooks/useDiskTelemetry";
 import { ExpansionProgress } from "./components/ExpansionProgress";
-import { OVERLAY_GRACE_MS, degradedManagement, overlayShouldYield, reconcilePhase, startAvailable, stoppedPanelVisible, withTimeout } from "./lib/lifecycle";
+import { OVERLAY_GRACE_MS, degradedManagement, engineMenuState, isUnreachable, overlayShouldYield, reconcilePhase, runtimeForDeployments, startAvailable, stoppedPanelVisible, unreachableNotice, withTimeout } from "./lib/lifecycle";
 import type { BootstrapPhase } from "./lib/lifecycle";
 import { expansionActive } from "./lib/diskCapacity";
 import { useDeploySimulation } from "./hooks/useDeploySimulation";
@@ -50,6 +50,11 @@ type HarpoonStatus = {
   logPath?: string;
   dockerReady?: boolean;
   mgmtReady?: boolean;
+  /** An engine process or lock holder exists (UC-002). With state "degraded" it means: alive but unreachable. */
+  live?: boolean;
+  reasons?: string[];
+  missingEndpoints?: string[];
+  processAgeSeconds?: number;
   diskExpansion?: { active: boolean; phase: string; fromBytes: number; toBytes: number; recovery?: string };
   failure?: RuntimeFailure;
 };
@@ -59,7 +64,7 @@ type ConfigResult = { cpus: number; memory: number; raw: string; path: string };
 type Counts = { containers: number; running: number; images: number; volumes: number; networks: number };
 type DiscoveredContext = { id: string; name: string; engine: string; endpoint?: string | null; source: string; state: "detected" | "connected" | "unavailable" | "authentication_needed"; current: boolean; harpoon: boolean; detail: string; capabilities: Record<string, "available" | "unsupported" | "unknown"> };
 type RuntimeRefreshEvent = { key: string; ok: boolean; generation?: number; value?: unknown; error?: string; values?: RuntimeRefreshEvent[] };
-type BootstrapEvent = { status?: HarpoonStatus; observedAtMs?: number; ok?: boolean; error?: string | null };
+type BootstrapEvent = { status?: HarpoonStatus; observedAtMs?: number; ok?: boolean; error?: string | null; degraded?: boolean };
 // Deployments shows the real deployment engine (a simulation only in an explicit development preview); it is code-split so the
 // existing screens do not pay for it.
 const DeployView = lazy(() => import("./views/deploy/DeployView").then((module) => ({ default: module.DeployView })));
@@ -72,6 +77,8 @@ function stateBadge(state: string) {
   if (s === "stopped") return { bg: "var(--panel-header)", fg: "var(--text-secondary)", label: "STOPPED", cls: "badge--stopped" };
   if (s === "failed") return { bg: "var(--error-bg)", fg: "var(--error-fg)", label: "FAILED", cls: "badge--error" };
   if (s === "stale") return { bg: "var(--warning-bg)", fg: "var(--warning-fg)", label: "STALE", cls: "badge--warning" };
+  if (s === "degraded" || s === "unreachable") return { bg: "var(--warning-bg)", fg: "var(--warning-fg)", label: "DEGRADED", cls: "badge--warning" };
+  if (s === "stopping") return { bg: "var(--warning-bg)", fg: "var(--warning-fg)", label: "STOPPING", cls: "badge--warning" };
   return { bg: "var(--info-bg)", fg: "var(--info-fg)", label: state.toUpperCase(), cls: "badge--info" };
 }
 function BootstrapStatus({ message, trace }: { message: string; trace: boolean }) {
@@ -115,7 +122,7 @@ function EngineManageMenu({ state, disabled, expanding, onAction }: { state: str
     document.addEventListener("mousedown", close); document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
   }, [open]);
-  const running = state === "running" || state === "starting" || state === "booting" || state === "stopping";
+  const running = state === "running" || state === "starting" || state === "booting" || state === "stopping" || state === "unreachable";
   const choose = async (action: "start" | "stop" | "restart") => {
     setOpen(false);
     if (action !== "start" && !(await confirmAction(`${action === "stop" ? "Stop" : "Restart"} Harpoon Engine? This affects the VM, Docker Engine, and workloads running in the Harpoon context.`, action === "stop" ? "Stop engine" : "Restart engine"))) return;
@@ -242,7 +249,7 @@ export default function App() {
 
   const status = statusShelf.data;
   // What Harpoon REALLY reports; the Deployments views believe this unless a simulation override is set.
-  const realRuntime: RuntimeState = status?.state === "running" ? (status.dockerReady ? "connected" : "docker-not-ready") : status?.state === "starting" || status?.state === "booting" ? "docker-not-ready" : "stopped";
+  const realRuntime: RuntimeState = runtimeForDeployments(status);
   // Production always shows the REAL engine's state; the seeded simulation is reachable only through an explicit development preview link.
   const deployEngine = useDeployEngine(realRuntime, active === "deployments");
   const deployBadge = navBadge(deployPreviewActive ? deploySim.state : deployEngine.state, deployPreviewActive ? deploySim.runtimeOverride ?? realRuntime : deployEngine.runtime);
@@ -295,6 +302,7 @@ export default function App() {
         else if (status.state === "booting") { setBootstrapStatus("Starting Linux VM…"); setBootstrapPhase("vm_booting"); }
         else if (status.state === "running" && !status.dockerReady) { setBootstrapStatus("Waiting for Docker Engine readiness…"); setBootstrapPhase("docker_starting"); }
         else if (status.state === "running" && status.dockerReady) setBootstrapStatus("Harpoon is ready.");
+        else if (isUnreachable(status)) { setBootstrapStatus("Harpoon's engine is running but unreachable."); setBootstrapPhase("unreachable"); }
       }),
       listen<BootstrapEvent>("bootstrap-complete", ({ payload }) => {
         if (disposed) return;
@@ -304,6 +312,11 @@ export default function App() {
           bootstrapActiveRef.current = false;
           refreshCounts(); refreshDocker();
           setTimeout(() => { refreshContainers(); refreshImages(); refreshVolumes(); refreshNetworks(); }, 300);
+        } else if (payload.degraded) {
+          // The engine is alive and cannot be reached. Not a failed start: nothing was started, and nothing will be started on top of it.
+          setBootstrapError(null);
+          setBootstrapPhase("unreachable");
+          bootstrapActiveRef.current = false;
         } else {
           setBootstrapError(payload.error ?? "Harpoon could not start.");
           setBootstrapPhase("failed");
@@ -352,6 +365,9 @@ export default function App() {
         setStatusReadFailure(read0.error); setBootstrapError(`Could not read Harpoon status: ${read0.error}`); setBootstrapPhase("failed"); return;
       }
       const s0 = read0.value;
+      // An engine that is alive but cannot be reached is neither starting nor stopped. Do not wait out a startup timeout for it, and
+      // never start a second engine on top of it.
+      if (isUnreachable(s0)) { setBootstrapError(null); setBootstrapStatus("Harpoon's engine is running but unreachable."); setBootstrapPhase("unreachable"); bootstrapActiveRef.current = false; return; }
       if (s0.state === "running" && s0.dockerReady) {
         setBootstrapStatus("Harpoon is ready.");
         setBootstrapPhase("ready");
@@ -368,6 +384,7 @@ export default function App() {
           await refreshDocker();
           if (ns && ns.state === "running" && ns.dockerReady) { setBootstrapStatus("Harpoon is ready."); setBootstrapPhase("ready"); refreshCounts(); refreshContainers(); refreshImages(); refreshVolumes(); refreshNetworks(); return; }
           if (ns && ns.state === "failed") break;
+          if (ns && isUnreachable(ns)) { setBootstrapPhase("unreachable"); bootstrapActiveRef.current = false; return; }
         }
         setBootstrapError("Docker Engine did not become ready within 30 seconds."); setBootstrapPhase("failed"); return;
       }
@@ -385,6 +402,7 @@ export default function App() {
           else if (ns.state === "running" && !ns.dockerReady) { setBootstrapStatus("Waiting for Docker Engine readiness…"); setBootstrapPhase("docker_starting"); }
           else if (ns.state === "running" && ns.dockerReady) { setBootstrapStatus("Harpoon is ready."); setBootstrapPhase("ready"); refreshCounts(); refreshDocker(); setTimeout(()=>{ refreshContainers(); refreshImages(); refreshVolumes(); refreshNetworks(); }, 300); return; }
           else if (ns.state === "failed") break;
+          else if (isUnreachable(ns)) { setBootstrapPhase("unreachable"); bootstrapActiveRef.current = false; return; }
         }
         setBootstrapError("Harpoon startup timed out."); setBootstrapPhase("failed"); return;
       }
@@ -418,6 +436,7 @@ export default function App() {
             if (Date.now() - dockerWaitStart > 30000) { setBootstrapError("Docker Engine did not become ready within 30 seconds."); setBootstrapPhase("failed"); return; }
           } else if (ns.state === "running" && ns.dockerReady) { setBootstrapStatus("Harpoon is ready."); setBootstrapPhase("ready"); await refreshCounts(); await refreshDocker(); await refreshConfig(); setTimeout(()=>{ refreshContainers(); refreshImages(); refreshVolumes(); refreshNetworks(); }, 300); return; }
           else if (ns.state === "failed" || ns.state === "stale") { setBootstrapError("Harpoon could not start. VM failed."); setBootstrapPhase("failed"); return; }
+          else if (isUnreachable(ns)) { setBootstrapPhase("unreachable"); bootstrapActiveRef.current = false; return; }
         }
         setBootstrapError("Harpoon startup timed out."); setBootstrapPhase("failed"); return;
       }
@@ -618,6 +637,7 @@ export default function App() {
           } else if (ns.state==="running" && ns.dockerReady){ setBootstrapStatus("Harpoon is ready."); setBootstrapPhase("ready"); await refreshCounts(); await refreshDocker(); setTimeout(()=>{ refreshContainers(); refreshImages(); refreshVolumes(); refreshNetworks(); },300); break; }
           else if (ns.state==="failed"){ setBootstrapError("Harpoon could not start."); setBootstrapPhase("failed"); break; }
           else if (ns.state==="stopped"||ns.state==="stale"){ setBootstrapPhase("stopped"); break; }
+          else if (isUnreachable(ns)){ setBootstrapPhase("unreachable"); break; }
         }
         return;
       }
@@ -673,8 +693,9 @@ export default function App() {
   useDiskTelemetryPolling(tauriAvailable && status?.state === "running" && bootstrapPhase === "ready");
   const isStopped = status?.state==="stopped" || status?.state==="stale" || bootstrapPhase==="stopped";
   const isRunning = status?.state==="running" || bootstrapPhase==="ready" || bootstrapPhase==="docker_starting";
-  const showBootstrapOverlay = !technologyShowcase && !topologyPrototype && bootstrapPhase!=="ready" && bootstrapPhase!=="failed" && bootstrapPhase!=="stopped";
+  const showBootstrapOverlay = !technologyShowcase && !topologyPrototype && bootstrapPhase!=="ready" && bootstrapPhase!=="failed" && bootstrapPhase!=="stopped" && bootstrapPhase!=="unreachable";
   const showFailed = !technologyShowcase && !topologyPrototype && bootstrapPhase==="failed";
+  const showUnreachable = !technologyShowcase && !topologyPrototype && bootstrapPhase==="unreachable";
   const showStoppedPanel = !technologyShowcase && !topologyPrototype && !deployPreviewActive && stoppedPanelVisible(bootstrapPhase, status) && !showBootstrapOverlay && !showFailed;
 
   return (
@@ -695,7 +716,7 @@ export default function App() {
           <div className="shell-header__right">
             <ConnectedDiskChip onOpen={() => handleNav("resources")} />
             <ResourceMeters />
-            <EngineManageMenu state={expanding ? "expanding disk" : status?.state ?? bootstrapPhase} expanding={expanding} disabled={!tauriAvailable || Boolean(actionInProgress)} onAction={(action) => doAction(action, () => invoke(`${action}_harpoon`))} />
+            <EngineManageMenu state={expanding ? "expanding disk" : engineMenuState(status, bootstrapPhase).label} expanding={expanding} disabled={!tauriAvailable || Boolean(actionInProgress)} onAction={(action) => doAction(action, () => invoke(`${action}_harpoon`))} />
             <button onClick={()=>{ refreshStatus(); refreshCounts(); refreshConfig(); refreshDocker(); if(active==="containers") refreshContainers(); if(active==="images") refreshImages(); if(active==="volumes") refreshVolumes(); if(active==="networks") refreshNetworks(); if(active==="diagnostics"){refreshDoctor(); refreshLogs();} }} disabled={!tauriAvailable} className="btn btn--secondary">Refresh</button>
           </div>
         </header>
@@ -711,6 +732,19 @@ export default function App() {
         {status?.failure && status.state !== "failed" && !showFailed && <div role="alert" style={{ background: "var(--error-bg)", border: "1px solid #7F1D1D", color: "var(--error-fg)", padding: 10, borderRadius: 8, marginBottom: 12, fontSize: 13 }}>{status.failure.message} <button className="btn btn--secondary btn--sm" onClick={() => handleNav("diagnostics")} style={{ marginLeft: 8 }}>View diagnostics</button></div>}
         {actionInProgress && <div style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 8 }}>{actionInProgress} in progress…</div>}
 
+        {showUnreachable && (() => {
+          // Read from the status, never from a stale error string: this says what the evidence supports and offers nothing that acts.
+          const notice = unreachableNotice(status ?? { state: "degraded", live: true });
+          return <div role="alert" className="panel" style={{ border:"1px solid var(--warning-fg)", padding:16, marginBottom:12 }}>
+            <div style={{ fontWeight:700, fontSize:15, marginBottom:6 }}>{notice.title}</div>
+            <div style={{ fontSize:13, marginBottom:8 }}>{notice.summary}</div>
+            <ul style={{ fontSize:13, margin:"0 0 10px 18px", padding:0 }}>{notice.guidance.map((line) => <li key={line}>{line}</li>)}</ul>
+            <div style={{ display:"flex", gap:8 }}>
+              <button onClick={()=>handleNav("diagnostics")} style={{ padding:"8px 14px", borderRadius:8, background:"#111827", color:"white", border:"1px solid #111827", fontSize:13 }}>Open Diagnostics</button>
+              <button onClick={()=>{ refreshStatus(); }} style={{ padding:"8px 14px", borderRadius:8, background:"white", border:"1px solid #d1d5db", fontSize:13 }}>Check again</button>
+            </div>
+          </div>;
+        })()}
         {showBootstrapOverlay && (
           <div className="panel bootstrap-panel" style={{ padding:"40px 24px", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", minHeight:320, textAlign:"center" }}>
             <div style={{ fontWeight:700, fontSize:20, marginBottom:12 }}>Harpoon</div>

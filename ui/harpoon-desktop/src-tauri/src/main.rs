@@ -15,6 +15,7 @@ mod resource_sampler;
 mod context_discovery;
 mod cli_path;
 mod bootstrap;
+mod runtime_state;
 mod compose_import;
 mod capture_proxy;
 mod preview;
@@ -68,6 +69,16 @@ struct HarpoonStatus {
     log_path: Option<String>,
     #[serde(default, rename = "dockerReady")]
     docker_ready: Option<bool>,
+    /// An engine process or lock holder exists (UC-002). With state "degraded" it means: alive but unreachable. Absent from older runtimes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    live: Option<bool>,
+    /// Stable machine-readable codes explaining the state (docs/runtime-state.md); a code this build does not know is informational.
+    #[serde(default)]
+    reasons: Vec<String>,
+    #[serde(default, rename = "missingEndpoints")]
+    missing_endpoints: Vec<String>,
+    #[serde(default, rename = "processAgeSeconds", skip_serializing_if = "Option::is_none")]
+    process_age_seconds: Option<f64>,
     /// Present while a disk expansion record exists; `active` says it is running now rather than interrupted.
     #[serde(default, rename = "diskExpansion", skip_serializing_if = "Option::is_none")]
     disk_expansion: Option<DiskExpansionStatus>,
@@ -325,8 +336,14 @@ fn get_harpoon_binary_path() -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-fn get_status() -> Result<HarpoonStatus, String> {
-    let (stdout, stderr, code) = run_harpoon(&["status", "--json"])?;
+fn get_status() -> Result<HarpoonStatus, String> { status_from(&["status", "--json"]) }
+
+/// Like `get_status`, plus a process scan (tens of milliseconds): used ONCE when the desktop decides whether to start an engine, never in a
+/// poll loop. It can find an engine whose runtime files are gone, which the plain status cannot.
+pub(crate) fn refresh_status_verified() -> Result<HarpoonStatus, String> { status_from(&["status", "--json", "--verify"]) }
+
+fn status_from(args: &[&str]) -> Result<HarpoonStatus, String> {
+    let (stdout, stderr, code) = run_harpoon(args)?;
     if code != 0 && stdout.trim().is_empty() {
         return Err(format!("harpoon status --json failed (code {}): {}", code, stderr));
     }
@@ -1380,6 +1397,24 @@ mod tests {
         assert_eq!(v.get("ComposeProject").and_then(|x| x.as_str()), Some("proj"));
         assert_eq!(v.get("ComposeService").and_then(|x| x.as_str()), Some("web"));
         assert!(v.get("ComposeNumber").is_none());
+    }
+
+    #[test]
+    fn the_uc001_incident_status_is_read_and_is_unreachable() {
+        // The status `harpoon status --json` now reports for the original incident: PID alive 17 days, every endpoint pathname gone.
+        let s: HarpoonStatus = serde_json::from_str(r#"{"state":"degraded","live":true,"pid":98475,"processAgeSeconds":1472400.0,
+            "reasons":["lock-not-held","engine-not-ready-after-startup","docker-socket-missing","management-socket-missing","control-socket-missing"],
+            "missingEndpoints":["docker","management","control"],"dockerReady":false,"mgmtReady":false,"sockExists":false,"lockHeld":false}"#).unwrap();
+        let facts = crate::runtime_state::Facts { state: s.state.as_str(), docker_ready: s.docker_ready, live: s.live, expansion_active: s.expansion_active() };
+        assert_eq!(crate::runtime_state::next_step(&facts), crate::runtime_state::Step::Unreachable);
+        assert_eq!(s.missing_endpoints, vec!["docker", "management", "control"]);
+        assert_eq!(s.pid, Some(98475));
+        // A status from a runtime that predates UC-002 still parses, with nothing claimed about a live engine.
+        let old: HarpoonStatus = serde_json::from_str(r#"{"state":"degraded"}"#).unwrap();
+        assert!(old.live.is_none() && old.reasons.is_empty() && old.missing_endpoints.is_empty());
+        // ...and the new fields are not invented when serialized back to the UI.
+        let back = serde_json::to_value(&old).unwrap();
+        assert!(back.get("live").is_none() && back.get("processAgeSeconds").is_none());
     }
 
     #[test]

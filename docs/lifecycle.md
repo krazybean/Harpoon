@@ -4,6 +4,8 @@ Harpoon M7 turns the Phase 1 foreground VM process into a background-managed ser
 
 ## Process Model
 
+> The states `harpoon status` reports, and how they are decided, are in [runtime state](runtime-state.md).
+
 Before M7, `harpoon` *was* the VM runtime: running it held the foreground RunLoop, VM, vsock bridge, and `/tmp/harpoon.lock`.
 
 After M7:

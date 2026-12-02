@@ -1,3 +1,4 @@
+use crate::runtime_state::{next_step, unreachable_message, Facts, Step};
 use serde_json::json;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
@@ -35,6 +36,17 @@ fn emit_complete(app: &AppHandle, ok: bool, error: Option<String>) {
     let _ = app.emit(COMPLETE_EVENT, json!({ "ok": ok, "error": error }));
 }
 
+fn facts(status: &crate::HarpoonStatus) -> Facts<'_> {
+    Facts { state: status.state.as_str(), docker_ready: status.docker_ready, live: status.live, expansion_active: status.expansion_active() }
+}
+
+/// An engine is alive and cannot be reached. This is not a failed start (nothing was started) and not a timeout (nothing is coming), so it
+/// is its own completion: `degraded: true`, with the explanation and the status that produced it. Nothing is started, stopped or repaired.
+fn emit_unreachable(app: &AppHandle, status: &crate::HarpoonStatus) {
+    let message = unreachable_message(status.pid, status.process_age_seconds, &status.missing_endpoints, &status.reasons);
+    let _ = app.emit(COMPLETE_EVENT, json!({ "ok": false, "degraded": true, "error": message, "status": status }));
+}
+
 pub fn start(app: AppHandle) -> Result<(), String> {
     stop();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -47,18 +59,38 @@ pub fn start(app: AppHandle) -> Result<(), String> {
             Err(error) => { emit_complete(&app, false, Some(error)); return; }
         };
         emit_status(&app, &initial);
+        let mut current = initial;
 
-        if initial.state == "failed" {
-            let message = initial.failure.as_ref().map(|failure| failure.message.clone()).unwrap_or_else(|| "Harpoon reported an authoritative runtime failure.".into());
-            emit_complete(&app, false, Some(message));
-            return;
+        // "Stopped" is the runtime FILES speaking. Before deciding to start an engine, look at the processes once (a scan, never in the
+        // poll loop below): an engine whose files are gone is still an engine, and must not be started on top of.
+        if next_step(&facts(&current)) == Step::Start {
+            if let Ok(verified) = crate::refresh_status_verified() {
+                emit_status(&app, &verified);
+                current = verified;
+            }
         }
-        // A disk expansion stops and starts the VM itself; starting it here would fight the expansion for the lifecycle lock.
-        if matches!(initial.state.as_str(), "stopped" | "stale") && !initial.expansion_active() {
-            if let Err(error) = crate::start_harpoon_blocking() {
-                emit_complete(&app, false, Some(error));
+        match next_step(&facts(&current)) {
+            Step::Failed => {
+                let message = current.failure.as_ref().map(|failure| failure.message.clone()).unwrap_or_else(|| "Harpoon reported an authoritative runtime failure.".into());
+                emit_complete(&app, false, Some(message));
                 return;
             }
+            Step::Unreachable => { emit_unreachable(&app, &current); return; }
+            Step::Start => {
+                match crate::start_harpoon_blocking() {
+                    Err(error) => { emit_complete(&app, false, Some(error)); return; }
+                    Ok(output) => {
+                        // The launcher refuses to start over a live engine and says so. Then there is nothing to wait for: look, and report.
+                        if output.to_lowercase().contains("already running") {
+                            if let Ok(verified) = crate::refresh_status_verified() {
+                                emit_status(&app, &verified);
+                                if next_step(&facts(&verified)) == Step::Unreachable { emit_unreachable(&app, &verified); return; }
+                            }
+                        }
+                    }
+                }
+            }
+            Step::Wait | Step::Ready => {}
         }
 
         loop {
@@ -72,14 +104,16 @@ pub fn start(app: AppHandle) -> Result<(), String> {
                     // The startup clock does not run while a disk expansion has the VM stopped; it restarts when the expansion ends.
                     if status.expansion_active() { started = std::time::Instant::now(); }
                     emit_status(&app, &status);
-                    if status.state == "running" && status.docker_ready == Some(true) {
-                        emit_complete(&app, true, None);
-                        return;
-                    }
-                    if status.state == "failed" {
-                        let message = status.failure.as_ref().map(|failure| failure.message.clone()).unwrap_or_else(|| "Harpoon reported an authoritative runtime failure.".into());
-                        emit_complete(&app, false, Some(message));
-                        return;
+                    match next_step(&facts(&status)) {
+                        Step::Ready => { emit_complete(&app, true, None); return; }
+                        Step::Failed => {
+                            let message = status.failure.as_ref().map(|failure| failure.message.clone()).unwrap_or_else(|| "Harpoon reported an authoritative runtime failure.".into());
+                            emit_complete(&app, false, Some(message));
+                            return;
+                        }
+                        // An engine that was starting and turned out to be older than the startup grace and not ready: stop waiting for it.
+                        Step::Unreachable => { emit_unreachable(&app, &status); return; }
+                        Step::Start | Step::Wait => {}
                     }
                 }
                 Err(error) => {

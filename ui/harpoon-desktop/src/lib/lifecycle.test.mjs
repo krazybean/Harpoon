@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reconcilePhase, startAvailable, stoppedPanelVisible } from "./lifecycle.ts";
+import { reconcilePhase, startAvailable, stoppedPanelVisible, isUnreachable, unreachableNotice, runtimeForDeployments, engineMenuState, describeUptime } from "./lifecycle.ts";
 import { expansionActive, expansionPanel } from "./diskCapacity.ts";
 
 const ctx = { binaryPath: true, statusError: false };
@@ -107,4 +107,86 @@ test("a degraded-management warning appears only for a sustained outage with Doc
   assert.equal(degradedManagement({ ...down, dockerReady: false }, 1000, 1e9), false, "Docker not ready is a different problem");
   assert.equal(degradedManagement({ ...down, state: "stopped" }, 1000, 1e9), false);
   assert.equal(degradedManagement(down, null, 1e9), false, "no outage start recorded");
+});
+
+// ---- UC-002: an engine that is alive but unreachable ---------------------------------------------------------------------------------
+// The status the desktop actually received in the original incident: PID alive 17 days, every endpoint pathname gone, lock gone.
+const incident = {
+  state: "degraded", live: true, pid: 98475, processAgeSeconds: 17 * 86_400 + 3600, dockerReady: false, mgmtReady: false,
+  missingEndpoints: ["docker", "management", "control"],
+  reasons: ["lock-not-held", "engine-not-ready-after-startup", "docker-socket-missing", "management-socket-missing", "control-socket-missing"],
+};
+
+test("the UC-001 incident is unreachable: not starting, not stopped, and not something to start again", () => {
+  assert.equal(isUnreachable(incident), true);
+  assert.equal(apply("launching", incident), "unreachable", "bootstrap does not wait out its startup timeout for it");
+  assert.equal(apply("starting", incident), "unreachable", "an engine that was 'starting' and turns out to have lost its endpoints stops being 'starting'");
+  assert.equal(apply("ready", incident), "unreachable", "a ready window notices when a running engine loses its endpoints");
+  assert.equal(apply("failed", incident), "unreachable");
+  assert.equal(startAvailable(incident), false, "Start is never offered against a live engine");
+  assert.equal(stoppedPanelVisible("stopped", incident), false, "the 'Harpoon is stopped' panel is never shown for it");
+});
+
+test("an unreachable phase is left alone, and a polled status that stays unreachable does not flap", () => {
+  assert.equal(reconcilePhase("unreachable", incident, ctx), null);
+  assert.equal(poll("starting", [incident, incident, incident]), "unreachable");
+});
+
+test("recovery: unreachable becomes ready the moment Docker answers, and follows a restart through its stages", () => {
+  assert.equal(apply("unreachable", running), "ready");
+  assert.equal(poll("ready", [incident, { state: "degraded", live: true, dockerReady: false }, running]), "ready");
+  assert.equal(apply("unreachable", { state: "running", dockerReady: false }), "docker_starting");
+  assert.equal(apply("unreachable", { state: "starting" }), "starting");
+  assert.equal(apply("unreachable", { state: "booting" }), "vm_booting");
+  assert.equal(apply("unreachable", { state: "stopped" }), "stopped", "once the engine is genuinely gone it is stopped, and Start is offered");
+  assert.equal(startAvailable({ state: "stopped" }), true);
+});
+
+test("a degraded runtime with no engine behind it (a leftover socket) is not unreachable, and may be started", () => {
+  const orphan = { state: "degraded", live: false, reasons: ["socket-without-runtime"] };
+  assert.equal(isUnreachable(orphan), false);
+  assert.equal(reconcilePhase("stopped", orphan, ctx), null);
+  assert.equal(startAvailable(orphan), true);
+});
+
+test("a runtime that does not say whether an engine is alive is not started a second time", () => {
+  const unknown = { state: "degraded" };
+  assert.equal(isUnreachable(unknown), true);
+  assert.equal(startAvailable(unknown), false);
+});
+
+test("the Deployments views are told 'not ready', never 'stopped', for a live engine that cannot be reached", () => {
+  assert.equal(runtimeForDeployments(incident), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "running", dockerReady: true }), "connected");
+  assert.equal(runtimeForDeployments({ state: "running", dockerReady: false }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "starting" }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "stopping" }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "stopped" }), "stopped");
+  assert.equal(runtimeForDeployments({ state: "degraded", live: false }), "stopped", "a leftover socket with no engine is not a runtime");
+  assert.equal(runtimeForDeployments(null), "stopped");
+});
+
+test("the engine menu treats an unreachable engine as present: Start disabled, Stop and Restart left to the person", () => {
+  assert.deepEqual(engineMenuState(incident, "x"), { label: "unreachable", present: true });
+  assert.deepEqual(engineMenuState({ state: "running" }, "x"), { label: "running", present: true });
+  assert.deepEqual(engineMenuState({ state: "stopped" }, "x"), { label: "stopped", present: false });
+  assert.deepEqual(engineMenuState(null, "launching"), { label: "launching", present: false });
+});
+
+test("the notice says what the evidence supports and offers nothing that acts", () => {
+  const n = unreachableNotice(incident);
+  assert.match(n.summary, /alive \(PID 98475, running for 17d 1h\) but cannot be reached/);
+  for (const name of ["the Docker socket", "the management socket", "the control socket"]) assert.ok(n.summary.includes(name), name);
+  const text = [n.title, n.summary, ...n.guidance].join(" ");
+  assert.match(text, /may still be running and serving/, "does not imply the applications stopped");
+  assert.match(text, /did not start, stop or repair anything/);
+  assert.doesNotMatch(text, /(?:is|are|has|have) stopped|not running|crashed/i, "claims no more than is known");
+  assert.deepEqual(n.endpoints, ["docker", "management", "control"]);
+  const found = unreachableNotice({ state: "degraded", live: true, pid: 12, reasons: ["engine-found-without-metadata"] });
+  assert.match(found.summary, /runtime files say nothing is running, but an engine process is alive/);
+  assert.match(unreachableNotice({ state: "degraded", live: true }).summary, /cannot be reached\.$/, "no endpoint list when none is known");
+});
+
+test("uptime reads as a person would say it", () => {
+  assert.equal(describeUptime(5), "5s"); assert.equal(describeUptime(200), "3m 20s"); assert.equal(describeUptime(7380), "2h 3m"); assert.equal(describeUptime(17 * 86_400 + 3600), "17d 1h");
 });

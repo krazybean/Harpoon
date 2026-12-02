@@ -39,9 +39,46 @@ func handleDoctor() -> Int32 {
     if diskExists, let attrs = try? FileManager.default.attributesOfItem(atPath: disk), let sz = attrs[.size] as? UInt64 {
         cliPrint("INFO  disk logical bytes \(sz)")
     }
-    let snap = statusSnapshot()
+    // The doctor is run on request, so it pays for the process scan (tens of milliseconds) that status polling must not.
+    let snap = statusSnapshot(verify: true)
     let lockHeld = isLockHeld()
-    check(!lockHeld || snap.state=="running" || snap.state=="starting", "lock state (held=\(lockHeld) state=\(snap.state))", warn: lockHeld && snap.state=="stopped")
+    // RUNTIME STATE (UC-002). An abnormal runtime must never read as a clean result, so what is wrong comes first, as FAIL/WARN lines.
+    // (A line here must not contain the doctor's own counting words: the desktop parses them.)
+    cliPrint("")
+    cliPrint("Runtime state: \(snap.state)" + (snap.reasons.isEmpty ? "" : " [\(snap.reasons.joined(separator: ", "))]"))
+    let ownerPids = Array(Set(snap.verification.socketOwnerPids + snap.verification.diskWriterPids)).sorted()
+    if snap.live && snap.state == "degraded" {
+        let who = snap.pid.map { " (PID \($0))" } ?? ""
+        let age = snap.processAgeSeconds.map { " for \(describeAge($0))" } ?? ""
+        check(false, "RUNTIME UNREACHABLE: the engine process\(who) is alive\(age) but is not answering. Its applications may still be serving through forwarded ports; nothing here shows that they stopped.")
+        for name in snap.missingEndpoints { check(false, "endpoint missing: \(describeMissingEndpoints([name]))") }
+        if snap.sockExists && !snap.dockerReady { check(false, "Docker socket exists but the daemon does not answer") }
+        cliPrint("INFO  Nothing was started, stopped or repaired. 'harpoon start' refuses while this engine is alive. To restore the endpoints, back up what you rely on, stop the engine in a controlled way ('harpoon stop'), then start it again. See docs/runtime-state.md.")
+    }
+    if snap.reasons.contains("engine-found-without-metadata") {
+        check(false, "the runtime files say nothing is running, but processes \(ownerPids.map(String.init).joined(separator: ", ")) own the disk or the endpoints: recorded metadata and observed processes disagree")
+    }
+    if snap.reasons.contains("ownership-mismatch") {
+        check(false, "the recorded PID \(snap.pid.map(String.init) ?? "?") is not the process that owns the endpoints (\(snap.verification.socketOwnerPids.map(String.init).joined(separator: ", "))): runtime metadata and observed processes disagree")
+    }
+    if snap.live && (snap.reasons.contains("pid-file-stale") || snap.reasons.contains("pid-file-missing")) {
+        check(false, "an engine is alive but the PID file does not identify it (\(snap.reasons.contains("pid-file-missing") ? "no PID file" : "stale PID file"))", warn: true)
+    }
+    if snap.live && snap.reasons.contains("lock-not-held") && snap.state != "degraded" {
+        check(false, "the namespace lock \(HarpoonPaths.lockPath) is missing or not held although the engine is alive: ownership checks cannot rely on it", warn: true)
+    } else if snap.live && snap.state == "degraded" && snap.reasons.contains("lock-not-held") {
+        check(false, "the namespace lock \(HarpoonPaths.lockPath) is missing or not held although the engine is alive", warn: true)
+    }
+    if snap.state == "running" && snap.missingEndpoints.contains("control") {
+        check(false, "control socket \(HarpoonPaths.controlSocketPath) is missing while the engine is serving (memory balloon control is unavailable)", warn: true)
+    }
+    if snap.reasons.contains("ownership-unverifiable") {
+        let pids = snap.verification.unreadablePids.map(String.init).joined(separator: ", ")
+        check(false, "ownership could not be fully verified: process(es) \(pids.isEmpty ? "unknown" : pids) could not be inspected, so \"\(snap.state)\" rests on the runtime files and the processes that could be seen", warn: true)
+    }
+    if snap.state == "stopping" { cliPrint("INFO  the engine is stopping: a stop was requested and it has not exited yet") }
+    if snap.state == "starting", let age = snap.processAgeSeconds { cliPrint("INFO  the engine started \(describeAge(age)) ago and is not ready yet; after \(describeAge(RuntimeClassifier.startupGrace())) it is reported as degraded") }
+    check(!lockHeld || snap.state=="running" || snap.state=="starting" || snap.state=="stopping" || snap.state=="degraded", "lock state (held=\(lockHeld) state=\(snap.state))", warn: lockHeld && snap.state=="stopped")
     // PID
     if let pid = snap.pid {
         check(snap.alive, "PID \(pid) alive", warn:!snap.alive)
@@ -56,7 +93,7 @@ func handleDoctor() -> Int32 {
         var st = stat()
         let permsOk = stat(HarpoonPaths.dockerSocketPath, &st)==0 && (st.st_mode & 0o777)==0o600
         check(permsOk, "socket 0600")
-    } else {
+    } else if !(snap.live && snap.state == "degraded") {
         cliPrint("INFO  socket exists=\(sockExists) (expected when running)")
     }
     // DOCKER — decomposed per 3B
@@ -96,8 +133,14 @@ func handleDoctor() -> Int32 {
             check(false, "Harpoon socket ............. FAIL — socket not found (expected \(HarpoonPaths.dockerSocketPath))")
         } else {
             // VM stopped: CLI/context can still PASS, socket/Engine report stopped accurately, don't mark context invalid
-            cliPrint("INFO  Harpoon socket ............. not running (expected when VM stopped) exists=\(sockExists) — CLI/context checks above still valid")
-            cliPrint("INFO  Docker Engine .............. not running (VM stopped) — start with harpoon start")
+            if snap.live {
+                // Never say "stopped" about an engine that is alive: that is the claim this whole change exists to stop making.
+                cliPrint("INFO  Harpoon socket ............. not available (state: \(snap.state)) exists=\(sockExists) — the engine is alive; see the runtime state above")
+                cliPrint("INFO  Docker Engine .............. not reachable (state: \(snap.state)); the VM was not found stopped")
+            } else {
+                cliPrint("INFO  Harpoon socket ............. not running (expected when VM stopped) exists=\(sockExists) — CLI/context checks above still valid")
+                cliPrint("INFO  Docker Engine .............. not running (VM stopped) — start with harpoon start")
+            }
         }
         let creds = credsStoreStatus()
         if creds.status == "WARN" {
@@ -121,7 +164,7 @@ func handleDoctor() -> Int32 {
     }
     // RUNTIME
     if snap.state=="stale" { check(false, "stale PID metadata", warn:true) }
-    if snap.state=="degraded" { check(false, "degraded state", warn:true) }
+    if snap.state=="degraded" && !snap.live { check(false, "degraded state (a socket exists with no engine behind it)", warn:true) }
     // Stage 3A mgmt channel
     let mgmtExists = FileManager.default.fileExists(atPath: HarpoonPaths.mgmtSocketPath)
     if snap.state=="running" {
@@ -193,7 +236,7 @@ func handleDoctor() -> Int32 {
         } else if snap.state=="running" {
             check(false, "Filesystem capacity ........ FAIL — mgmt not reachable for live stats", warn:true)
         } else {
-            cliPrint("INFO  Filesystem capacity ........ unavailable (VM stopped) — backing above is authoritative")
+            cliPrint("INFO  Filesystem capacity ........ unavailable (\(snap.live ? "runtime unreachable" : "VM stopped")) — backing above is authoritative")
         }
         // low guest space / interrupted expansion: say what to run, never act
         for line in diskAdvisoryLines(collectDiskFacts()) { cliPrint("WARN  \(line)"); warned += 1 }
@@ -209,6 +252,7 @@ func handleDoctor() -> Int32 {
     let (cfg, err) = loadUserConfig()
     if let e = err { check(false, "config invalid: \(e)") } else if cfg != nil { cliPrint("INFO  user config present") }
     cliPrint("")
+    if snap.live && snap.state == "degraded" { cliPrint("Runtime problem found: the engine is alive but cannot be reached. The FAIL lines at the top say what is missing.") }
     cliPrint("\(passed) passed, \(warned) warnings, \(failed) failures")
     return failed>0 ? 1 : 0
 }

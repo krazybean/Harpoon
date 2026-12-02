@@ -1,6 +1,6 @@
 # Unreleased changes (after v2.0.0-rc.5)
 
-Changes merged to `main` after the [v2.0.0-rc.5 testing prerelease](v2.0.0-rc.5.md) (source commit `c5d2cb8`) that are not in any published release. The one change recorded so far is below.
+Changes merged to `main` after the [v2.0.0-rc.5 testing prerelease](v2.0.0-rc.5.md) (source commit `c5d2cb8`) that are not in any published release. The changes recorded so far are below.
 
 When a change lands that users or testers should know about, add a section below with its behavior, its evidence and its limits. Do not describe a change as released until a tagged release contains it.
 
@@ -21,3 +21,16 @@ What changes, in `main` only (no release contains it):
 - `harpoon start` and the engine wait up to a few seconds for a previous engine's virtualization helper to finish exiting before refusing, so a restart is not mistaken for a competitor. The legacy `/tmp/harpoon.lock` is taken (created if absent) at startup so older tools still see the engine; nothing depends on it and it is not recreated while the engine runs.
 
 Limits: the scan is a snapshot and cannot see other users' processes; exclusive attachment of the disk itself is provided by Virtualization.framework, observed on macOS 27.0.1 only. Moving from a build that predates this needs a controlled shutdown of the old engine and confirmation that its virtualization helper has exited. See [runtime ownership](../runtime-ownership.md) for the guarantees, the migration steps and the evidence. Not changed: status and doctor wording, log rotation, automatic socket repair.
+
+## Runtime state reporting for an engine that is alive but unreachable (UC-002)
+
+An engine whose Docker, management and control sockets and lock had vanished while it kept running was reported as `starting` indefinitely, the desktop waited out its 60-second startup timeout, and `harpoon doctor` reported 16 passed, 0 warnings, 0 failures. **rc.5 and earlier builds do this.**
+
+What changes, in `main` only (no release contains it):
+
+- **`harpoon status`** reports `degraded` (with `live: true`) for an engine that is alive, older than a 180-second startup grace, and not ready, with machine-readable `reasons` and `missingEndpoints`; `starting` now means an engine that is genuinely still within its grace; `stopping` is reported when a stop was requested. New `--verify` adds a process scan (about 120 ms, never polled) that finds an engine whose runtime files are gone. `status --json` gains `reasons`, `missingEndpoints`, `live`, `stopRequested`, `startupGraceSeconds`, `endpoints`, `processAgeSeconds`, `ageSource` and, with `--verify`, `verification`; nothing that existed changed. A running engine with only its management or control socket missing stays `running`, with the reason.
+- **The desktop** stops waiting as soon as it identifies such an engine, says which endpoints are missing and that the applications may still be serving, never starts a second engine, and never stops, restarts or repairs the one it found. Start is unavailable, the Deployments views are told "not ready" (not "stopped"), and the window returns to ready by itself when Docker answers.
+- **`harpoon doctor`** exits 1 with a prominent `FAIL  RUNTIME UNREACHABLE` first, a FAIL for each missing endpoint, and FAIL or WARN for disagreements between the runtime files and the observed processes. It never says "VM stopped" about a live engine. An intentionally stopped runtime is still clean.
+- `harpoon disk resize|expand` treat a live, unreachable engine as busy.
+
+Compatibility, the full reason-code list and the limits are in [runtime state](../runtime-state.md). Not changed: log reads and rotation (UC-003), automatic socket repair, any restart or stop of a degraded engine.
