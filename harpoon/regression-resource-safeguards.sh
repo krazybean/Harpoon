@@ -35,7 +35,7 @@ echo "== serial collector (real source)"
 build "$tmp/c/t" "$COLLECTOR_TEST" "$SRC/SerialCollector.swift" "$SRC/BridgePair.swift"
 "$tmp/c/t" || fail "serial collector tests"
 echo "== memory admission (real source)"
-build "$tmp/a/t" "$ADMISSION_TEST" "$SRC/MemoryAdmission.swift"
+build "$tmp/a/t" "$ADMISSION_TEST" "$SRC/MemoryAdmission.swift" "$SRC/RuntimeOwnership.swift" "$SRC/ProcessScan.swift"
 "$tmp/a/t" || fail "memory admission tests"
 
 # --- mutation checks ---------------------------------------------------------------------------------------------------------------
@@ -62,13 +62,13 @@ expect_fail reasoncap "$COLLECTOR_TEST" "$tmp/mut/reasoncap/SerialCollector.swif
 mutate "$SC" panicline 'window[i...].contains(10) || window.count - i >= 200' 'true'
 expect_fail panicline "$COLLECTOR_TEST" "$tmp/mut/panicline/SerialCollector.swift" "$SRC/BridgePair.swift"
 mutate "$MA" lock      'while flock(lockFd, LOCK_EX) != 0 {' 'while false {'
-expect_fail admissionlock "$ADMISSION_TEST" "$tmp/mut/lock/MemoryAdmission.swift"
+expect_fail admissionlock "$ADMISSION_TEST" "$tmp/mut/lock/MemoryAdmission.swift" "$SRC/RuntimeOwnership.swift" "$SRC/ProcessScan.swift"
 mutate "$MA" stale     'if flock(fd, LOCK_EX | LOCK_NB) == 0 { unlink(path); continue }' 'if false { continue }'
-expect_fail stale "$ADMISSION_TEST" "$tmp/mut/stale/MemoryAdmission.swift"
+expect_fail stale "$ADMISSION_TEST" "$tmp/mut/stale/MemoryAdmission.swift" "$SRC/RuntimeOwnership.swift" "$SRC/ProcessScan.swift"
 mutate "$MA" live      'if flock(fd, LOCK_EX | LOCK_NB) == 0 { unlink(path); continue }' 'if true { unlink(path); continue }'
-expect_fail live "$ADMISSION_TEST" "$tmp/mut/live/MemoryAdmission.swift"
+expect_fail live "$ADMISSION_TEST" "$tmp/mut/live/MemoryAdmission.swift" "$SRC/RuntimeOwnership.swift" "$SRC/ProcessScan.swift"
 mutate "$MA" overhead  'overheadMiB * (activeMiB.count + 1)' 'overheadMiB'
-expect_fail overhead "$ADMISSION_TEST" "$tmp/mut/overhead/MemoryAdmission.swift"
+expect_fail overhead "$ADMISSION_TEST" "$tmp/mut/overhead/MemoryAdmission.swift" "$SRC/RuntimeOwnership.swift" "$SRC/ProcessScan.swift"
 
 # --- guest idle loop -------------------------------------------------------------------------------------------------------------
 echo "== guest init idle loop (real block from tools/guest-builder/src/init)"

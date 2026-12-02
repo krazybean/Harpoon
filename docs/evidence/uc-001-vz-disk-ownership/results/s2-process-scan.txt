@@ -1,0 +1,29 @@
+target identity dev=16777233 ino=405546495
+-- S2.1 holders by mode and path
+  ok   rw original: found=true writable=true (want true)  cmd=Python
+  ok   ro original: found=true writable=false (want false)  cmd=Python
+  ok   wo original: found=true writable=true (want true)  cmd=Python
+  ok   rw via hard link: found=true writable=true (want true)  cmd=Python
+  ok   rw via symlink: found=true writable=true (want true)  cmd=Python
+  ok   ro via hard link: found=true writable=false (want false)  cmd=Python
+  ok   rw via /tmp alias path
+  ok   rw holder whose own pathname was unlinked (other links remain)
+  ok   ignoring set is honored
+-- S2.2 incomplete scan
+  ok   forced-unreadable same-user process => complete=false, blocking gap
+  ok   the holder is NOT reported when unreadable (so callers must refuse on !complete)
+  ok   zombie child 26404 is skipped, not reported as a gap
+-- S2.3 whole-system classification (no fixtures)
+  inspected=514 gaps=213 blocking=0 nonBlocking(other users)=213 tableError=none complete=true time=0.021s
+   213 x other-user cannot list open files (errno 1)
+  ok   classification printed
+-- S2.4 socket ownership
+  ok   listener found while its node exists
+  probe connect() with full backlog returned 0 errno=1 (Operation not permitted)
+  ok   listener still found when its backlog is saturated
+  ok   client sockets are not counted as owners
+  ok   listener found AFTER its pathname was unlinked (the UC-001 state)
+  ok   found through the /tmp alias spelling
+  ok   a different path has no owner
+  ok   no owner after the listener exits
+S2 RESULT: all checks passed

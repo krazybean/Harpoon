@@ -1,0 +1,24 @@
+  0.03 baseline VZ helpers (never touched): [47473, 98477]
+  0.04 experiment dir /private/tmp/uc001-s1-e1-p9i5b0zg image dev:ino 16777233:405552275 (not the production identity) nlink 2
+  0.05 PREFLIGHT swap used 19292M free 1188M pressure 2
+  0.05 PROBE idle, no VM {'path': 'EX:acquired SH:acquired', 'hardlink': 'EX:acquired SH:acquired', 'symlink': 'EX:acquired SH:acquired'}
+  0.05 E0 idle image: {'path': 'EX:acquired SH:acquired', 'hardlink': 'EX:acquired SH:acquired', 'symlink': 'EX:acquired SH:acquired'}
+  0.06 spawned lab A pid 38502
+  0.21   | [A] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  0.22   | [A] START_REQUESTED
+  0.22   | [A] STATE 4
+  0.33   | [A] START_OK after 0.11s state=1
+  0.33 E1 start result: [A] START_OK after 0.11s state=1
+  0.47   | [A] STATE 1
+  3.35 E1 holders of the image while VM A runs:
+  3.35     {'pid': 38503, 'cmd': 'com.apple.Virtualization.Virtua', 'fd': 4, 'flags': '64003', 'writable': True, 'flock': True}
+  3.40 E1 footprint (lab MiB, [(helper pid, MiB)]): (7.921875, [(38503, 8.96875)]) | swap used 19284M free 1196M pressure 2
+  3.40 PROBE VM A running {'path': 'EX:refused(errno 35) SH:refused(errno 35)', 'hardlink': 'EX:refused(errno 35) SH:refused(errno 35)', 'symlink': 'EX:refused(errno 35) SH:refused(errno 35)'}
+  3.40 E1 stopping A
+  3.40   | [A] STOPPED
+  3.40 E1 lab exited: True rc 0
+  3.42 E1 lock+helper released after 0.02s
+  3.42 PROBE after shutdown {'path': 'EX:acquired SH:acquired', 'hardlink': 'EX:acquired SH:acquired', 'symlink': 'EX:acquired SH:acquired'}
+  3.44 E1 holders after shutdown: []
+  6.48 cleanup: removed /private/tmp/uc001-s1-e1-p9i5b0zg exists= False
+  6.48 min swap free during run: 1188M, max pressure 2

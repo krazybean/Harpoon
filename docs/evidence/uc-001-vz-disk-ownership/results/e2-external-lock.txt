@@ -1,0 +1,48 @@
+  0.03 baseline VZ helpers (never touched): [47473, 98477]
+  0.04 experiment dir /private/tmp/uc001-s1-e2-_ld54b0z image dev:ino 16777233:405552477 (not the production identity) nlink 2
+  0.05 === E2 extEX | swap used 19276M free 1204M pressure 2
+  0.05 external EX held on a separate fd 3
+  0.06 spawned lab T-extEX pid 39309
+  0.19   | [T-extEX] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  0.19   | [T-extEX] START_REQUESTED
+  0.19   | [T-extEX] STATE 4
+  0.28   | [T-extEX] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.28 RESULT within 20s: [T-extEX] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.30 helper holders now: []
+  0.45   | [T-extEX] STATE 3
+  0.47 lab exit -9 | released: 0.019320011138916016
+  0.48 === E2 extSH | swap used 19276M free 1204M pressure 2
+  0.48 external SH held on a separate fd 3
+  0.48 spawned lab T-extSH pid 39317
+  0.49   | [T-extSH] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  0.49   | [T-extSH] START_REQUESTED
+  0.49   | [T-extSH] STATE 4
+  0.57   | [T-extSH] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.57 RESULT within 20s: [T-extSH] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.59 helper holders now: []
+  0.75   | [T-extSH] STATE 3
+  0.77 lab exit -9 | released: 0.020972013473510742
+  0.78 === E2 selfEX | swap used 19276M free 1204M pressure 2
+  0.78 spawned lab T-selfEX pid 39323
+  0.80   | [T-selfEX] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  0.80   | [T-selfEX] SELF_LOCK EX acquired on fd 3
+  0.80   | [T-selfEX] START_REQUESTED
+  0.80   | [T-selfEX] STATE 4
+  0.87   | [T-selfEX] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.87 RESULT within 20s: [T-selfEX] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  0.89 helper holders now: []
+  1.05   | [T-selfEX] STATE 3
+  1.07 lab exit -9 | released: 0.019537925720214844
+  1.08 === E2 selfSH | swap used 19276M free 1204M pressure 2
+  1.08 spawned lab T-selfSH pid 39331
+  1.10   | [T-selfSH] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  1.10   | [T-selfSH] SELF_LOCK SH acquired on fd 3
+  1.10   | [T-selfSH] START_REQUESTED
+  1.10   | [T-selfSH] STATE 4
+  1.17   | [T-selfSH] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  1.17 RESULT within 20s: [T-selfSH] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  1.19 helper holders now: []
+  1.35   | [T-selfSH] STATE 3
+  1.37 lab exit -9 | released: 0.019591808319091797
+  4.41 cleanup: removed /private/tmp/uc001-s1-e2-_ld54b0z exists= False
+  4.41 min swap free 1204M, max pressure 2

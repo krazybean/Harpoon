@@ -1,0 +1,29 @@
+S1: VZ supported=true
+-- S1.0 baseline: does VZ itself take a lock on the image?
+  before any attachment: independent flock(LOCK_EX|NB) -> acquired
+  baseline RW: attachment constructed
+  while a RW attachment object exists: independent flock(LOCK_EX|NB) -> acquired
+  with attachment object: holders=[] scanComplete=true
+  configuration.validate() OK (no lock held by us)
+  after validate(): independent flock(LOCK_EX|NB) -> acquired
+  VZVirtualMachine constructed, state=0 (NOT started)
+  while a constructed (not started) VM exists: independent flock(LOCK_EX|NB) -> acquired
+  with constructed VM: holders=[] scanComplete=true
+-- S1.1 another PROCESS holds the exclusive flock
+  python holds LOCK_EX: independent flock(LOCK_EX|NB) -> refused errno 35
+  RW attachment while another process holds LOCK_EX: attachment constructed
+  ok   attachment constructs while another process holds the exclusive flock
+  ok   configuration validates
+  VM object constructed, state=0
+  after VM construction: holders=["Python#27087(rw)"] scanComplete=true
+-- S1.2 THIS process holds the exclusive flock (the engine's situation)
+  engine-style LOCK_EX held: independent flock(LOCK_EX|NB) -> refused errno 35
+  RW attachment with own LOCK_EX held: attachment constructed
+  ok   attachment constructs while this process holds the exclusive flock
+  ok   configuration validates
+  VM object constructed, state=0
+  after VM construction: independent flock(LOCK_EX|NB) -> refused errno 35
+  after VM construction (engine lock held): holders=[] scanComplete=true
+  second RW attachment, same image, same process: attachment constructed
+  second attachment => constructed
+S1 (construction level) RESULT: no conflict observed

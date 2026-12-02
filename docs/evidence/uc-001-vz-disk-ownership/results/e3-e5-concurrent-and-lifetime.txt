@@ -1,0 +1,136 @@
+  0.07 baseline VZ helpers (never touched): [47473, 98477]
+  0.08 experiment dir /private/tmp/uc001-s1-e35-s2en51sw image dev:ino 16777233:405553057 (not the production identity) nlink 2
+  0.10 ##### E3: concurrent writable attachment | swap used 19260M free 1220M pressure 2
+  0.10 spawned lab A pid 40592
+  0.17   | [A] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  0.24   | [A] START_REQUESTED
+  0.24   | [A] STATE 4
+  0.59   | [A] START_OK after 0.35s state=1
+  0.59 A: [A] START_OK after 0.35s state=1
+  0.74   | [A] STATE 1
+  2.68 A helper: [(40599, True, True)]
+  2.68 spawned lab B-path pid 40613
+  2.70   | [B-path] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  2.70   | [B-path] START_REQUESTED
+  2.70   | [B-path] STATE 4
+  2.82   | [B-path] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  2.82 B-path result: [B-path] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  3.32 spawned lab B-hardlink pid 40640
+  3.34   | [B-hardlink] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  3.34   | [B-hardlink] START_REQUESTED
+  3.34   | [B-hardlink] STATE 4
+  3.42   | [B-hardlink] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  3.42 B-hardlink result: [B-hardlink] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  3.93 spawned lab B-symlink pid 40646
+  3.94   | [B-symlink] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+  3.94   | [B-symlink] START_REQUESTED
+  3.94   | [B-symlink] STATE 4
+  4.03   | [B-symlink] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  4.03 B-symlink result: [B-symlink] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+  4.55 A unaffected? alive=True new-state-lines-since=[] helper-unchanged=True still-locked=refused(errno 35)
+  4.55 ##### E5a: lifetime while A runs (probe every 2s for 10s)
+  4.57   t+ 0s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+  6.60   t+ 2s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+  8.65   t+ 4s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+ 10.69   t+ 6s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+ 12.72   t+ 8s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+ 14.74   t+10s EX:refused(errno 35) SH:refused(errno 35) helper-alive=True
+ 16.75 ##### E5b: abnormal termination: SIGKILL the CLIENT process of A (the 'engine')
+ 17.01   client killed; helper 40599 still alive right after: False ; lock+helper gone after 0.23 s
+ 17.02   holders after: []
+ 17.03 ##### E5c: abnormal termination: SIGKILL the HELPER of a fresh VM C (verified ours)
+ 17.03 spawned lab C pid 40786
+ 17.05   | [C] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 17.06   | [C] START_REQUESTED
+ 17.06   | [C] STATE 4
+ 17.17   | [C] START_OK after 0.11s state=1
+ 17.17 C: [C] START_OK after 0.11s state=1
+ 17.31   | [C] STATE 1
+ 18.23   | [C] DID_STOP_WITH_ERROR Internal Virtualization error. The virtual machine stopped unexpectedly.
+ 18.23   lab reaction: [C] DID_STOP_WITH_ERROR Internal Virtualization error. The virtual machine stopped unexpectedly.
+ 18.25   lock released after 0.02 s; lab alive=True
+ 18.75 ##### E3b: start races (two labs launched together; exactly one should win)
+ 18.76 spawned lab R0a pid 40825
+ 18.76 spawned lab R0b pid 40826
+ 18.78   | [R0a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 18.78   | [R0a] START_REQUESTED
+ 18.78   | [R0a] STATE 4
+ 18.78   | [R0b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 18.78   | [R0b] START_REQUESTED
+ 18.78   | [R0b] STATE 4
+ 18.86   | [R0b] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 18.87   | [R0a] START_OK after 0.09s state=1
+ 18.87   race 0: winners=1  ([R0a] START_OK after 0.09s state=1 | [R0b] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir)
+ 18.87   | [R0a] STOPPED
+ 19.03   | [R0b] STATE 3
+ 19.06 spawned lab R1a pid 40830
+ 19.06 spawned lab R1b pid 40831
+ 19.07   | [R1a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.07   | [R1a] START_REQUESTED
+ 19.07   | [R1a] STATE 4
+ 19.07   | [R1b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.07   | [R1b] START_REQUESTED
+ 19.07   | [R1b] STATE 4
+ 19.16   | [R1a] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 19.16   | [R1b] START_OK after 0.09s state=1
+ 19.16   race 1: winners=1  ([R1a] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir | [R1b] START_OK after 0.09s state=1)
+ 19.32   | [R1a] STATE 3
+ 19.32   | [R1b] STATE 7
+ 19.33   | [R1b] STOPPED
+ 19.35 spawned lab R2a pid 40839
+ 19.35 spawned lab R2b pid 40840
+ 19.36   | [R2a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.36   | [R2a] START_REQUESTED
+ 19.36   | [R2a] STATE 4
+ 19.36   | [R2b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.36   | [R2b] START_REQUESTED
+ 19.36   | [R2b] STATE 4
+ 19.44   | [R2b] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 19.45   | [R2a] START_OK after 0.09s state=1
+ 19.45   race 2: winners=1  ([R2a] START_OK after 0.09s state=1 | [R2b] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir)
+ 19.45   | [R2a] STOPPED
+ 19.62   | [R2b] STATE 3
+ 19.64 spawned lab R3a pid 40848
+ 19.64 spawned lab R3b pid 40849
+ 19.66   | [R3a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.66   | [R3b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.66   | [R3a] START_REQUESTED
+ 19.66   | [R3b] START_REQUESTED
+ 19.66   | [R3a] STATE 4
+ 19.66   | [R3b] STATE 4
+ 19.75   | [R3a] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 19.75   | [R3b] START_OK after 0.09s state=1
+ 19.75   race 3: winners=1  ([R3a] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir | [R3b] START_OK after 0.09s state=1)
+ 19.91   | [R3a] STATE 3
+ 19.91   | [R3b] STATE 1
+ 19.92   | [R3b] STOPPED
+ 19.94 spawned lab R4a pid 40853
+ 19.94 spawned lab R4b pid 40854
+ 19.95   | [R4a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.95   | [R4a] START_REQUESTED
+ 19.96   | [R4a] STATE 4
+ 19.96   | [R4b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 19.96   | [R4b] START_REQUESTED
+ 19.96   | [R4b] STATE 4
+ 20.04   | [R4a] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 20.05   | [R4b] START_OK after 0.09s state=1
+ 20.05   race 4: winners=1  ([R4a] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir | [R4b] START_OK after 0.09s state=1)
+ 20.21   | [R4b] STATE 1
+ 20.21   | [R4a] STATE 3
+ 20.21   | [R4b] STOPPED
+ 20.23 spawned lab R5a pid 40858
+ 20.24 spawned lab R5b pid 40859
+ 20.25   | [R5a] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 20.25   | [R5a] START_REQUESTED
+ 20.25   | [R5a] STATE 4
+ 20.25   | [R5b] CONFIG_OK cpus=1 memMiB=128 devices=blk-only(no net/serial/vsock/balloon)
+ 20.25   | [R5b] START_REQUESTED
+ 20.25   | [R5b] STATE 4
+ 20.34   | [R5b] START_ERR domain=VZErrorDomain code=2 desc=Invalid virtual machine configuration. The storage device attachment is invalid. reason=The storage device attachment is invalid. underlying=-
+ 20.34   | [R5a] START_OK after 0.10s state=1
+ 20.34   race 5: winners=1  ([R5a] START_OK after 0.10s state=1 | [R5b] START_ERR domain=VZErrorDomain code=2 desc=Invalid vir)
+ 20.35   | [R5a] STOPPED
+ 20.50   | [R5b] STATE 3
+ 20.52 race winners per iteration: [1, 1, 1, 1, 1, 1]
+ 23.57 cleanup: removed /private/tmp/uc001-s1-e35-s2en51sw exists= False
+ 23.57 min swap free 560M, max pressure 2

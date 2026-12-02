@@ -103,6 +103,25 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
         try? FileManager.default.removeItem(at: HarpoonPaths.jsonFile)
     }
 
+    // Ownership evidence BEFORE anything is changed on disk, so a refusal leaves a running engine's files (its log, in particular) alone.
+    // An isolated namespace never uses the production disk, by alias or hard link. Then an early, advisory check (a snapshot; the engine
+    // runs the same one for itself before it boots anything and decides): another writer of the disk, or a live holder of this namespace's
+    // endpoints, refuses. It waits briefly (settle) so that a restart does not mistake the previous engine's helper, still exiting, for a
+    // competitor. A disk that does not exist yet has no holders.
+    do {
+        let early = resolveConfigFromArgs(args)
+        if let why = HarpoonRoots.isolationDiskError(early.diskURL.path) {
+            cliError(why)
+            return 5
+        }
+        if let refusal = EngineOwnership.foreignOwnerRefusal(diskPath: FileManager.default.fileExists(atPath: early.diskURL.path) ? early.diskURL.path : nil,
+                                                             socketPaths: [early.dockerSocketPath, early.mgmtSocketPath, early.balloonControlPath], settle: 3) {
+            if refusal.exitCode == 10 { cliError("HARPOON_ALREADY_RUNNING") }
+            cliError(refusal.exitCode == 10 ? refusal.message : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)")
+            return refusal.exitCode
+        }
+    }
+
     if let err = ensureAppSupport() {
         cliError(err)
         return 1
@@ -127,21 +146,13 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
                 return 1
             }
             let dest = HarpoonRoots.userDiskCandidates(testFlags: false)[0]
-            try? FileManager.default.createDirectory(atPath: (dest as NSString).deletingLastPathComponent, withIntermediateDirectories: true, attributes: nil)
-            if !FileManager.default.fileExists(atPath: dest) {
-                let cp = Process(); cp.executableURL = URL(fileURLWithPath: "/bin/cp"); cp.arguments = ["-c", "-p", template, dest]; try? cp.run(); cp.waitUntilExit()
-                if cp.terminationStatus != 0 || !FileManager.default.fileExists(atPath: dest) {
-                    let ditto = Process(); ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); ditto.arguments = [template, dest]; try? ditto.run(); ditto.waitUntilExit()
-                    if ditto.terminationStatus != 0 { try? FileManager.default.copyItem(atPath: template, toPath: dest) }
-                }
-                // truncate to requested
-                if let fh = FileHandle(forWritingAtPath: dest) {
-                    try? fh.truncate(atOffset: bytes)
-                    try? fh.close()
-                } else {
-                    let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/truncate"); t.arguments = ["-s", "\(bytes)", dest]; try? t.run(); t.waitUntilExit()
-                }
-                cliPrint("Provisioned disk \(RuntimeConfig.formatBytes(bytes)) at \(dest) from template")
+            // Built under a private name and published with an exclusive rename: never over or through an existing disk (DiskProvisioning).
+            switch DiskProvisioning.createFromTemplate(template: template, dest: dest, bytes: bytes) {
+            case .created: cliPrint("Provisioned disk \(RuntimeConfig.formatBytes(bytes)) at \(dest) from template")
+            case .alreadyExists: break
+            case .failed(let why):
+                cliError("cannot provision the disk: \(why)")
+                return 1
             }
         }
     }

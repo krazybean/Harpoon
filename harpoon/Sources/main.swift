@@ -209,27 +209,30 @@ if !cliCpusProvided && (config.cpuCount < 1 || config.cpuCount > 8) {
 }
 
 // Ownership is decided before anything else about the host: an occupied namespace is HARPOON_ALREADY_RUNNING (exit 10) even where VMs cannot run.
+// Lock order (every step non-blocking except the short admission lock): 1 private lock directory, 2 namespace lock, 3 legacy lock if it
+// exists, 4 isolation check of the disk, 5 provisioning (atomic, new disks only), 6 process scan for other writers of the disk and other
+// owners of the endpoints, 7 validation, 8 memory admission, 9 the VM.
+// No flock is ever held on the disk image: Virtualization.framework locks it itself while the VM runs, and would refuse to start otherwise.
 let lockPath = HarpoonPaths.lockPath
-let harpoonLockFd: Int32 = open(lockPath, O_CREAT | O_RDWR, 0o600)
-if harpoonLockFd < 0 {
-    log("HARPOON_LOCK_OPEN_FAILED \(lockPath) \(String(cString:strerror(errno)))")
-    fputs("HARPOON_ALREADY_RUNNING\n", stderr)
-    exit(10)
+let namespaceOwnership: EngineOwnership
+switch EngineOwnership.acquireNamespace(lockDir: HarpoonRoots.lockDir, legacyLockPath: HarpoonPaths.legacyLockPath) {
+case .success(let owned):
+    namespaceOwnership = owned
+    log("HARPOON_LOCK_ACQUIRED \(lockPath)" + (owned.legacyLock.map { " legacy=\($0.path)" } ?? ""))
+case .failure(let refusal):
+    // Deliberately no lifecycle.fail: this process is NOT the engine, and must not write a failure over the running one's state.
+    log("HARPOON_OWNERSHIP_REFUSED step=namespace \(refusal.message)")
+    fputs(refusal.exitCode == 10 ? "HARPOON_ALREADY_RUNNING\n\(refusal.message)\n" : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)\n", stderr)
+    exit(refusal.exitCode)
 }
-if flock(harpoonLockFd, LOCK_EX | LOCK_NB) != 0 {
-    if errno == EWOULDBLOCK {
-        log("HARPOON_ALREADY_RUNNING lock \(lockPath) in use")
-        fputs("HARPOON_ALREADY_RUNNING\n", stderr)
-        close(harpoonLockFd)
-        exit(10)
-    } else {
-        log("HARPOON_LOCK_FAILED \(lockPath) \(String(cString:strerror(errno)))")
-        fputs("HARPOON_ALREADY_RUNNING\n", stderr)
-        close(harpoonLockFd)
-        exit(10)
-    }
+// An isolated namespace never uses the production disk, whatever named it (--disk, HARPOON_DISK, the config), by alias or hard link.
+// Checked before anything else about the host, so it holds even where VMs cannot run.
+if let why = HarpoonRoots.isolationDiskError(config.diskURL.path) {
+    lifecycle.fail(why)
+    log("HARPOON_ISOLATION_DISK_REFUSED \(why)")
+    fputs("\(why)\n", stderr)
+    exit(5)
 }
-log("HARPOON_LOCK_ACQUIRED \(lockPath) fd=\(harpoonLockFd)")
 
 log("host \(ProcessInfo.processInfo.operatingSystemVersionString) isSupported=\(VZVirtualMachine.isSupported)")
 guard VZVirtualMachine.isSupported else {
@@ -239,6 +242,20 @@ guard VZVirtualMachine.isSupported else {
 }
 
 config.diskURL = RuntimeConfig.provisionedRootDisk(for: config.diskURL) // first run only; an explicit --disk / HARPOON_DISK is left alone
+let acknowledgedPids = ProcessScan.acknowledgedFromEnvironment()
+if !acknowledgedPids.isEmpty { log("HARPOON_OWNERSHIP_ACKNOWLEDGED_UNINSPECTABLE_PIDS \(acknowledgedPids.sorted())") }
+// Evidence, not a lock (a snapshot; see ProcessScan): another process with the disk open for writing, or a live holder of this namespace's
+// endpoints (whatever disk it uses), refuses the start. Read-only holders are ignored. An unreadable relevant process fails closed.
+if let refusal = namespaceOwnership.verifyNoForeignOwner(
+    diskPath: FileManager.default.fileExists(atPath: config.diskURL.path) ? config.diskURL.path : nil,
+    socketPaths: [config.dockerSocketPath, config.mgmtSocketPath, config.balloonControlPath],
+    settle: 5) {   // a restart starts while the previous engine's helper is still exiting; wait for that, then refuse what remains
+    log("HARPOON_OWNERSHIP_REFUSED step=scan \(refusal.message)")
+    fputs(refusal.exitCode == 10 ? "HARPOON_ALREADY_RUNNING\n\(refusal.message)\n" : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)\n", stderr)
+    exit(refusal.exitCode)
+}
+activeOwnership = namespaceOwnership
+
 if let err = config.validate() {
     lifecycle.fail(err)
     fputs("HARPOON_STATE \(LifecycleState.stopped.rawValue) -> \(LifecycleState.failed.rawValue) reason=\(err)\n", stderr)
@@ -429,9 +446,16 @@ DispatchQueue.main.asyncAfter(deadline: .now()+config.bootTimeout) {
     }
 }
 
+let vmStartRequestedAt = Date()
 vm.start { result in
     if case .failure(let e) = result {
         let ne = e as NSError
+        // The framework's own error is kept. Only when a process that started BEFORE this attempt has the disk open for writing is that
+        // added: VZErrorDomain 2 alone does not mean "disk in use".
+        if ne.domain == "VZErrorDomain", let extra = DiskInUse.evidence(diskPath: config.diskURL.path, predating: vmStartRequestedAt) {
+            log("HOST_VZ_START_DISK_IN_USE_EVIDENCE \(extra)")
+            fputs("start FAIL \(ne.domain) \(ne.code): \(extra)\n", stderr)
+        }
         let reason = "VM start failure \(ne.domain) \(ne.code) \(ne.localizedDescription)"
         recordRuntimeFailure(RuntimeFailure(category: "vm_start_failed", message: "The virtual machine failed to start.", source: "Virtualization.framework", occurredAt: ISO8601DateFormatter().string(from: Date()), underlyingError: boundedNSErrorDetails(ne)))
         lifecycle.fail(reason)

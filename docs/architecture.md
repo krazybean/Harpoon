@@ -149,7 +149,7 @@ Harpoon M7 adds background lifecycle without turning the VM into a daemon framew
 - `harpoon run` = foreground/debug (Phase 1 behavior, logs to terminal, Ctrl-C)
 - `harpoon start` = background (spawns `harpoon run` via Process, logs to `~/Library/Application Support/Harpoon/harpoon.log`, waits ≤60s for `HARPOON_RUNNING`)
 - `harpoon stop/status/logs/restart/version` manage the runtime process
-- Single instance via `/tmp/harpoon.lock` (flock), socket ownership via `ownsDockerSocket` and `/tmp/harpoon.lock`, status from live lock/socket/proc, not just pid file
+- Single instance via the namespace lock `~/Library/Application Support/Harpoon/run/harpoon.lock` (flock; see [runtime ownership](runtime-ownership.md)), socket ownership via `ownsDockerSocket` and that lock, status from live lock/socket/proc, not just pid file
 - PID safety via `proc_pidpath`, stale recovery, no blind kill
 - Log rotation `harpoon.log` → `harpoon.log.1` on start
 
@@ -520,7 +520,7 @@ Relocatable, self-contained macOS installation — no source required after inst
 - **Layout**: `bin/harpoon` (802K arm64, `com.apple.security.virtualization`), `lib/harpoon/Image-virt` (33M), `lib/harpoon/harpoon-initramfs.cpio.gz` (14M), `lib/harpoon/harpoon-root.img` (2.0G logical / 962M allocated sparse) — staged at `dist/harpoon-0.1.0-dev-darwin-arm64`, archived `*.tar.gz` (289M) + `.sha256`.
 - **Resolution**: `RuntimeConfig.installedLibDir` checks `/usr/local/lib/harpoon`, `/opt/homebrew/lib/harpoon`, `bin/../lib/harpoon` (relocatable), then cwd fallback. `resolveRootDisk` prefers `~/Library/Application Support/Harpoon/data/harpoon-root.img` then `/tmp/harpoon-runtime/data/harpoon-root.img` (sandbox fallback), provisioning via `cp -c`/`ditto` clone (fixes `FileManager.copyItem` 36M truncation).
 - **Immutability**: `/usr/local/lib/harpoon` immutable template; user disk mutable and preserved across reinstall/uninstall (uninstall `--purge` opt-in only).
-- **Install**: `harpoon/install.sh` (checks `harpoon status`/`lsof /tmp/harpoon.lock`, refuses if running), `harpoon/uninstall.sh` (preserves user data, removes harpoon docker context if owned).
+- **Install**: `harpoon/install.sh` (refuses while any process holds the disk image or a lock open; see [runtime ownership](runtime-ownership.md)), `harpoon/uninstall.sh` (preserves user data, removes harpoon docker context if owned).
 - **Security**: virtiofs/port/balloon preserved, sockets `0600`, `flock` ownership, no TCP exposure, `--purge` path-validated.
 - **Verification**: `harpoon doctor` (11 PASS), `codesign --verify`, `shasum -c`, `spctl` (ad-hoc → not notarized, expected).
 - See [Installation](installation.md).

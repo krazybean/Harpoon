@@ -6,7 +6,7 @@ import Foundation
 let args = CommandLine.arguments
 if args.count >= 5, args[1] == "hold" {
     let delay = UInt32(args[4]) ?? 0
-    let outcome = MemoryAdmission.reserve(requestedMiB: Int(args[3])!, hostMiB: 18432, namespace: "child-\(getpid())", directory: args[2], afterDecision: { usleep(delay * 1000) })
+    let outcome = MemoryAdmission.reserve(requestedMiB: Int(args[3])!, hostMiB: 18432, namespace: "child-\(getpid())", directory: args[2], legacyDirectory: nil, afterDecision: { usleep(delay * 1000) })
     switch outcome {
     case .admitted(let r): print("admitted"); fflush(stdout); _ = readLine(); r.release()
     case .denied: print("denied"); fflush(stdout)
@@ -43,12 +43,12 @@ require(MemoryAdmission.failure(requestedMiB: 20000, activeMiB: [], hostMiB: hos
 
 print("registry: live vs stale, in one process")
 do {
-    let r1 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "a", directory: dir))
-    let r2 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "b", directory: dir))
+    let r1 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "a", directory: dir, legacyDirectory: nil))
+    let r2 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "b", directory: dir, legacyDirectory: nil))
     require(r1 != nil && r2 != nil, "two namespaces admitted")
-    require(denied(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "c", directory: dir)), "a third namespace sees both reservations and is denied")
+    require(denied(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "c", directory: dir, legacyDirectory: nil)), "a third namespace sees both reservations and is denied")
     r1?.release()
-    let r3 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "c", directory: dir))
+    let r3 = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "c", directory: dir, legacyDirectory: nil))
     require(r3 != nil, "releasing one frees its share")
     r2?.release(); r3?.release()
 }
@@ -57,9 +57,9 @@ print("registry: a killed owner's reservation is stale and reclaimed")
 do {
     let (c1, o1, i1) = spawn(4096, delayMs: 0); let (c2, o2, i2) = spawn(4096, delayMs: 0)
     require(firstLine(o1) == "admitted" && firstLine(o2) == "admitted", "two child engines hold live reservations")
-    require(denied(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "p", directory: dir)), "live children count against the budget")
+    require(denied(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "p", directory: dir, legacyDirectory: nil)), "live children count against the budget")
     kill(c1.processIdentifier, SIGKILL); c1.waitUntilExit() // no clean release: only the kernel drops the lock
-    let r = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "p", directory: dir))
+    let r = admitted(MemoryAdmission.reserve(requestedMiB: 4096, hostMiB: host, namespace: "p", directory: dir, legacyDirectory: nil))
     require(r != nil, "after SIGKILL of one owner its reservation no longer counts")
     require(resFiles() == 2, "the dead owner's file was reclaimed (\(resFiles()) files: 1 live child + this one)")
     r?.release(); try? i2.fileHandleForWriting.close(); _ = i1; c2.waitUntilExit()
@@ -81,12 +81,12 @@ do {
     let bad = NSTemporaryDirectory() + "hp-adm-bad-\(getpid())"
     try? FileManager.default.createDirectory(atPath: bad, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o777])
     defer { try? FileManager.default.removeItem(atPath: bad) }
-    if case .unavailable = MemoryAdmission.reserve(requestedMiB: 1024, hostMiB: host, namespace: "x", directory: bad) { require(true, "a group/world-writable registry is refused") }
+    if case .unavailable = MemoryAdmission.reserve(requestedMiB: 1024, hostMiB: host, namespace: "x", directory: bad, legacyDirectory: nil) { require(true, "a group/world-writable registry is refused") }
     else { require(false, "a group/world-writable registry is refused") }
     let link = NSTemporaryDirectory() + "hp-adm-link-\(getpid())"
     try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: bad)
     defer { try? FileManager.default.removeItem(atPath: link) }
-    if case .unavailable = MemoryAdmission.reserve(requestedMiB: 1024, hostMiB: host, namespace: "x", directory: link) { require(true, "a symlinked registry is refused") }
+    if case .unavailable = MemoryAdmission.reserve(requestedMiB: 1024, hostMiB: host, namespace: "x", directory: link, legacyDirectory: nil) { require(true, "a symlinked registry is refused") }
     else { require(false, "a symlinked registry is refused") }
 }
 

@@ -14,6 +14,9 @@ enum HarpoonRoots {
         return v
     }
     static var runDir: String { testRoot ?? "/tmp" }
+    /// Where the engine and CLI locks live. Persistent and private: /tmp is swept by macOS housekeeping, which removes lock files nobody
+    /// writes to. The sockets stay in runDir (/tmp), where the documented Docker context expects them.
+    static var lockDir: String { testRoot ?? productionSupport + "/run" }
     static var productionSupport: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Harpoon").path
     }
@@ -34,14 +37,22 @@ enum HarpoonRoots {
         let real = resolved(root)
         if real == resolved("/tmp") { return "HARPOON_TEST_TMPDIR resolves to /tmp: its lock and socket names would be the production names" }
         if real == resolved(productionSupport) { return "HARPOON_TEST_TMPDIR resolves to the production state directory" }
+        if real == resolved(productionSupport + "/run") || real.hasPrefix(resolved(productionSupport + "/run") + "/") { return "HARPOON_TEST_TMPDIR is inside the production lock directory" }
         if (root + "/harpoon-docker.sock").utf8.count > socketNameBudget { return "HARPOON_TEST_TMPDIR is too long for a unix socket path (\(root))" }
         if let sock = env["HARPOON_DOCKER_SOCK"], !sock.isEmpty, sock != root + "/harpoon-docker.sock" {
             return "HARPOON_DOCKER_SOCK overrides the isolated Docker socket (\(sock))"
         }
-        if let disk = env["HARPOON_DISK"], !disk.isEmpty, resolved(disk) == resolved(productionDisk) {
+        if let disk = env["HARPOON_DISK"], !disk.isEmpty, DiskIdentity.sameDisk(disk, productionDisk) {
             return "HARPOON_DISK is the production persistent disk"
         }
         return nil
+    }
+
+    /// The disk an isolated engine is about to use, wherever it came from (HARPOON_DISK, --disk, the config): never the production disk, by
+    /// path, alias or hard link. Not isolated: nothing to refuse.
+    static func isolationDiskError(_ path: String) -> String? {
+        guard testRoot != nil, DiskIdentity.sameDisk(path, productionDisk) else { return nil }
+        return "\(path) is the production persistent disk (or an alias or hard link of it); an isolated namespace never uses it"
     }
 
     /// Disk lookup order. In isolation only the test root's own disk is ever considered.
@@ -275,48 +286,10 @@ struct RuntimeConfig {
                         dest = userDest
                     }
                 }
-                if !FileManager.default.fileExists(atPath: dest.path) {
-                    // clone-aware copy: APFS clone via cp -c preserves sparseness; FileManager.copyItem truncates holes on some OS versions (36M vs 962M)
-                    let tmplPath = tmpl.path
-                    let destPath = dest.path
-                    var copied = false
-                    let cp = Process()
-                    cp.executableURL = URL(fileURLWithPath: "/bin/cp")
-                    cp.arguments = ["-c", "-p", tmplPath, destPath]
-                    do {
-                        try cp.run()
-                        cp.waitUntilExit()
-                        copied = cp.terminationStatus == 0 && FileManager.default.fileExists(atPath: destPath)
-                    } catch { copied = false }
-                    if !copied {
-                        // fallback: ditto clone, then FileManager
-                        let ditto = Process()
-                        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                        ditto.arguments = [tmplPath, destPath]
-                        do { try ditto.run(); ditto.waitUntilExit(); copied = ditto.terminationStatus == 0 } catch { copied = false }
-                    }
-                    if !copied {
-                        try? FileManager.default.copyItem(at: tmpl, to: dest)
-                    }
-                    // verify logical size matches source; if mismatch, retry with FileManager
-                    if let s = try? FileManager.default.attributesOfItem(atPath: tmplPath), let ss = s[.size] as? UInt64,
-                       let d = try? FileManager.default.attributesOfItem(atPath: destPath), let ds = d[.size] as? UInt64,
-                       ss != ds {
-                        try? FileManager.default.removeItem(atPath: destPath)
-                        try? FileManager.default.copyItem(at: tmpl, to: dest)
-                    }
-                    // Stage 3C: first-provision sparse grow to default 8G (or config) — template is small (2G) for distribution
-                    let desired = desiredProvisionBytes()
-                    if let attrs = try? FileManager.default.attributesOfItem(atPath: destPath), let cur = attrs[.size] as? UInt64, cur < desired {
-                        // sparse truncate — does not allocate physical blocks
-                        if let fh = FileHandle(forWritingAtPath: destPath) {
-                            try? fh.truncate(atOffset: desired)
-                            try? fh.close()
-                        } else {
-                            // fallback via truncate
-                            let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/truncate"); t.arguments = ["-s", "\(desired)", destPath]; try? t.run(); t.waitUntilExit()
-                        }
-                    }
+                // Created at most once, never over or through anything already at the path: the copy is built under a private name and
+                // published with an exclusive rename (DiskProvisioning), so a competing start or a crash cannot leave a half-made disk.
+                if case .failed(let why) = DiskProvisioning.createFromTemplate(template: tmpl.path, dest: dest.path, bytes: desiredProvisionBytes()) {
+                    FileHandle.standardError.write(Data("HARPOON_DISK_PROVISION_FAILED \(why)\n".utf8))
                 }
                 return dest
         }
