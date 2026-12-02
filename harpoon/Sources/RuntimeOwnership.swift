@@ -93,8 +93,11 @@ final class EngineOwnership {
     private init(runLock: FileLock, legacyLock: FileLock?) { self.runLock = runLock; self.legacyLock = legacyLock }
 
     /// Steps 1-3 of the lock order: the private lock directory, the namespace lock, the legacy lock.
-    /// The legacy lock (the pre-UC-001 /tmp/harpoon.lock) is taken only if it exists, so older tools still see a running engine, and is
-    /// refused if an older engine holds it. It is NEVER created or recreated here: it carries no safety of its own.
+    /// The legacy lock (the pre-UC-001 /tmp/harpoon.lock) is taken at STARTUP, and created if absent, so that older tools and older engines
+    /// still see a running engine; it is refused if an older engine holds it, and an existing file is never truncated, replaced or removed
+    /// (so a live owner's lock is untouched). It carries NO safety of its own and nothing depends on it: macOS housekeeping may delete it
+    /// at any time, and it is never recreated while the engine runs (there is no code that could: nothing revisits it after this call).
+    /// Pass nil for a test namespace so that isolated runs never touch the production name.
     static func acquireNamespace(lockDir: String, runLockName: String = "harpoon.lock", legacyLockPath: String?) -> Result<EngineOwnership, Refusal> {
         if let e = PrivateDirectory.ensure(lockDir) { return .failure(.unverifiable(e)) }
         let runPath = lockDir + "/" + runLockName
@@ -105,7 +108,7 @@ final class EngineOwnership {
         case .acquired(let run):
             var legacy: FileLock? = nil
             if let lp = legacyLockPath {
-                switch FileLock.acquire(lp, create: false) {
+                switch FileLock.acquire(lp, create: true) {
                 case .held: return .failure(.held("the legacy lock \(lp) is held by an older Harpoon engine; stop it first (see docs/runtime-ownership.md)"))
                 case .unavailable(let why): return .failure(.unverifiable(why))
                 case .absent: break
@@ -120,16 +123,29 @@ final class EngineOwnership {
     /// writing (whether or not it holds a flock), when any live process holds a UNIX socket bound to one of the namespace's
     /// endpoints (whether or not the filesystem node still exists, and whatever disk that process uses), and when the scan could not
     /// inspect a process that might matter. Read-only holders are ignored.
-    func verifyNoForeignOwner(diskPath: String?, socketPaths: [String], unreadable: Set<Int32> = []) -> Refusal? {
-        EngineOwnership.foreignOwnerRefusal(diskPath: diskPath, socketPaths: socketPaths, unreadable: unreadable)
+    func verifyNoForeignOwner(diskPath: String?, socketPaths: [String], unreadable: Set<Int32> = [], acknowledged: Set<Int32> = ProcessScan.acknowledgedFromEnvironment(), settle: TimeInterval = 0) -> Refusal? {
+        EngineOwnership.foreignOwnerRefusal(diskPath: diskPath, socketPaths: socketPaths, unreadable: unreadable, acknowledged: acknowledged, settle: settle)
     }
 
     /// The same evidence without holding anything: the launcher uses it as an early, advisory refusal (the engine decides for itself).
-    static func foreignOwnerRefusal(diskPath: String?, socketPaths: [String], unreadable: Set<Int32> = []) -> Refusal? {
+    /// `settle` re-checks for that long (every 250 ms) before refusing: a restart begins while the previous engine's virtualization helper
+    /// is still exiting (it releases the disk a fraction of a second after the engine), and that must not read as a competing engine.
+    /// A real competitor is still there when the time is up and is refused; the cost is the wait.
+    static func foreignOwnerRefusal(diskPath: String?, socketPaths: [String], unreadable: Set<Int32> = [], acknowledged: Set<Int32> = ProcessScan.acknowledgedFromEnvironment(), settle: TimeInterval = 0) -> Refusal? {
+        let deadline = Date().addingTimeInterval(settle)
+        while true {
+            let r = foreignOwnerRefusalOnce(diskPath: diskPath, socketPaths: socketPaths, unreadable: unreadable, acknowledged: acknowledged)
+            if r == nil || Date() >= deadline { return r }
+            usleep(250_000)
+        }
+    }
+
+    private static func foreignOwnerRefusalOnce(diskPath: String?, socketPaths: [String], unreadable: Set<Int32>, acknowledged: Set<Int32>) -> Refusal? {
         let diskId = diskPath.flatMap { ProcessScan.identity(ofPath: $0) }
-        let r = ProcessScan.run(disk: diskId, socketPaths: socketPaths, unreadable: unreadable)
+        let r = ProcessScan.run(disk: diskId, socketPaths: socketPaths, unreadable: unreadable, acknowledged: acknowledged)
         if !r.complete {
-            let why = r.tableError ?? "cannot inspect process(es) \(r.gaps.filter { $0.blocking }.prefix(5).map { String($0.pid) }.joined(separator: ", "))"
+            let blocked = r.gaps.filter { $0.blocking }.prefix(5).map { "\($0.pid) (\($0.command.isEmpty ? "unknown" : $0.command))" }.joined(separator: ", ")
+            let why = r.tableError ?? "cannot inspect process(es) \(blocked). If you have confirmed they are unrelated to Harpoon, run once with \(ProcessScan.acknowledgeVariable)=<pid>[,<pid>]"
             return .unverifiable("cannot establish that no other process owns this disk or its endpoints: \(why)")
         }
         if let w = r.writers.first {
@@ -246,7 +262,7 @@ enum DiskMutation {
     /// Refuses when: another process holds the lock (a running VM does), another process has the disk open for writing, the process
     /// scan is incomplete, the file is not a regular file, or the pathname no longer names the file that was opened. `expecting` is
     /// the identity the caller planned against.
-    static func withExclusive<T>(path: String, expecting: ProcessScan.Identity? = nil, unreadable: Set<Int32> = [], body: (Int32, ProcessScan.Identity) -> T) -> Result<T, Failure> {
+    static func withExclusive<T>(path: String, expecting: ProcessScan.Identity? = nil, unreadable: Set<Int32> = [], acknowledged: Set<Int32> = ProcessScan.acknowledgedFromEnvironment(), settle: TimeInterval = 0, body: (Int32, ProcessScan.Identity) -> T) -> Result<T, Failure> {
         var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard realpath(path, &buf) != nil else { return .failure(.invalid("cannot resolve \(path): \(PrivateDirectory.errText(errno))")) }
         let resolved = String(cString: buf)
@@ -257,16 +273,27 @@ enum DiskMutation {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return .failure(.invalid("\(resolved) is not a regular file")) }
         let id = ProcessScan.Identity(dev: UInt32(bitPattern: st.st_dev), ino: UInt64(st.st_ino))
         if let want = expecting, want != id { return .failure(.replaced("the disk file changed identity since it was planned; it was not modified")) }
-        let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
-        if !locked {
-            let e = errno
-            return .failure(e == EWOULDBLOCK ? .notOwned("\(resolved) is in use (a running virtual machine or another command holds it); it was not modified")
-                                             : .unverifiable("cannot lock \(resolved): \(PrivateDirectory.errText(e))"))
+        // `settle` lets a VM that was just stopped finish letting go (its helper holds the lock a moment after the engine exits); a
+        // replaced file is never retried, and anything still refusing when the time is up is refused.
+        let deadline = Date().addingTimeInterval(settle)
+        while true {
+            var refusal: Failure? = nil
+            let locked = flock(fd, LOCK_EX | LOCK_NB) == 0
+            let lockErrno = errno
+            if locked {
+                guard ProcessScan.identity(ofPath: resolved) == id else { return .failure(.replaced("\(resolved) was replaced while it was being opened; it was not modified")) }
+                let scan = ProcessScan.run(disk: id, socketPaths: [], unreadable: unreadable, acknowledged: acknowledged)
+                if !scan.complete { refusal = .unverifiable("the process scan was incomplete, so other writers of \(resolved) cannot be ruled out; it was not modified") }
+                else if let w = scan.writers.first { refusal = .notOwned("\(resolved) is open for writing by pid \(w.pid) (\(w.command)); it was not modified") }
+                if refusal != nil { flock(fd, LOCK_UN) }
+            } else {
+                refusal = lockErrno == EWOULDBLOCK ? .notOwned("\(resolved) is in use (a running virtual machine or another command holds it); it was not modified")
+                                                   : .unverifiable("cannot lock \(resolved): \(PrivateDirectory.errText(lockErrno))")
+            }
+            guard let why = refusal else { break }
+            if Date() >= deadline { return .failure(why) }
+            usleep(250_000)
         }
-        guard ProcessScan.identity(ofPath: resolved) == id else { return .failure(.replaced("\(resolved) was replaced while it was being opened; it was not modified")) }
-        let scan = ProcessScan.run(disk: id, socketPaths: [], unreadable: unreadable)
-        guard scan.complete else { return .failure(.unverifiable("the process scan was incomplete, so other writers of \(resolved) cannot be ruled out; it was not modified")) }
-        if let w = scan.writers.first { return .failure(.notOwned("\(resolved) is open for writing by pid \(w.pid) (\(w.command)); it was not modified")) }
         let value = body(fd, id)
         guard ProcessScan.identity(ofPath: resolved) == id else {
             return .failure(.replaced("\(resolved) was replaced during the change: the original file was changed and the file now at that path was not"))
@@ -275,8 +302,8 @@ enum DiskMutation {
     }
 
     /// Grow-only, through the owned descriptor. Returns the new logical size.
-    static func growExisting(path: String, to requested: UInt64, expecting: ProcessScan.Identity? = nil, unreadable: Set<Int32> = []) -> Result<UInt64, Failure> {
-        let r = withExclusive(path: path, expecting: expecting, unreadable: unreadable) { fd, _ -> Result<UInt64, Failure> in
+    static func growExisting(path: String, to requested: UInt64, expecting: ProcessScan.Identity? = nil, unreadable: Set<Int32> = [], settle: TimeInterval = 0) -> Result<UInt64, Failure> {
+        let r = withExclusive(path: path, expecting: expecting, unreadable: unreadable, settle: settle) { fd, _ -> Result<UInt64, Failure> in
             var st = stat()
             guard fstat(fd, &st) == 0 else { return .failure(.invalid("cannot read the disk size")) }
             guard requested > UInt64(st.st_size) else { return .failure(.invalid("grow-only: \(requested) bytes is not larger than the current \(st.st_size)")) }
@@ -302,6 +329,9 @@ enum DiskProvisioning {
         var probe = stat()
         if lstat(dest, &probe) == 0 { return .alreadyExists }
         removeStaleTemps(dir: dir, base: base)
+        var rbuf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard realpath(template, &rbuf) != nil else { return .failed("template \(template) cannot be resolved: \(PrivateDirectory.errText(errno))") }
+        let template = String(cString: rbuf)   // a symlinked template is cloned as the file it names, never as a link
         var tst = stat()
         guard stat(template, &tst) == 0, (tst.st_mode & S_IFMT) == S_IFREG else { return .failed("template \(template) is not a regular file") }
         let tmp = "\(dir)/.\(base).provisioning-\(getpid())-\(UUID().uuidString)"

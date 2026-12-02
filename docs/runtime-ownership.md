@@ -38,12 +38,17 @@ Every step is non-blocking except the short admission lock. Nothing is held whil
    user owns and nobody else can write to. Anything else refuses the start (exit 12).
 2. The namespace lock `run/harpoon.lock` (`run/harpoon-lifecycle.lock` for the CLI's start/stop serialization).
    Held by another engine: exit 10, `HARPOON_ALREADY_RUNNING`.
-3. The legacy lock `/tmp/harpoon.lock`, **only if it already exists**: held by an older engine means exit 10. If it is free it is taken, so
-   that older tools still see a running engine. It is never created or recreated; it carries no safety of its own.
+3. The legacy lock `/tmp/harpoon.lock` (production only), taken **at startup and created if absent**, so that older tools and older
+   binaries still see a running engine. Held by an older engine: exit 10, and its file is never truncated, replaced or removed. It carries
+   no safety of its own and nothing depends on it: macOS housekeeping may delete it at any time, and it is **never recreated while the
+   engine runs** (nothing revisits it after startup). A test namespace never takes it.
 4. The isolated-namespace disk check: a namespace under `HARPOON_TEST_TMPDIR` refuses (exit 5) the production disk named by any route
    (`--disk`, `HARPOON_DISK`, config), by path, symlink, `/tmp` alias or hard link.
 5. Provisioning, only when no disk exists (atomic, see below).
 6. The process scan for other writers of the disk and other owners of the namespace's endpoints. Held: exit 10. Cannot be established: exit 12.
+   The scan is repeated for up to 5 seconds before it refuses (3 seconds in `harpoon start`'s early check and for disk changes), because a
+   restart begins while the previous engine's virtualization helper is still exiting and must not be mistaken for a competitor. A real
+   competitor is still there when the time is up.
 7. Validation, then memory admission (exit 11 if denied), then the VM.
 
 In a test namespace (`HARPOON_TEST_TMPDIR`) the lock directory is the namespace root itself, so isolated tests never touch the production
@@ -83,6 +88,32 @@ file is removed only when the process id in its name is gone.
 
 Anything unreadable refuses. There is no automatic socket repair: a missing socket under a live engine is reported, not recreated.
 
+## When a process cannot be inspected
+
+The scan can only describe what the kernel will let this user see. The cases differ, and the line between them matters:
+
+- **Another user's process** (root and system daemons: 213 of 730 on the test Mac) cannot be listed. It is recorded and tolerated. The
+  consequence is the one limit stated above: a root-owned writer is invisible.
+- **A process of this user whose descriptors cannot be listed at all, or whose owner is unknown**, is a *blocking* gap: nothing about it
+  is known, so the start is refused (exit 12) and the message names the process.
+- **A single descriptor the kernel refuses to describe** on an otherwise readable process is recorded and named but tolerated. This is not
+  hypothetical: on an ordinary Mac several of the user's own system agents (`lsd`, `routined`, `dmd`, `ScreenTimeAgent`, and others) each
+  have one such descriptor. Treating it as incomplete would refuse every start, permanently; an earlier revision of this change did exactly
+  that and was corrected.
+- **A process that is exiting** can fail between the process table being read and being inspected. It is looked at again before it
+  counts, and a zombie is skipped. Only failures that could block are re-checked, so a scan stays at tens of milliseconds.
+
+If a process of yours truly cannot be inspected and you have confirmed it is unrelated to Harpoon, start once with
+`HARPOON_OWNERSHIP_ACKNOWLEDGE_UNINSPECTABLE_PIDS=<pid>[,<pid>]`. It names pids rather than switching the check off, applies to that run
+only, is logged, and never hides a process that *can* be inspected.
+
+## Installing and uninstalling
+
+`install.sh` and `uninstall.sh` refuse while Harpoon may be running, using evidence that does not depend on `/tmp` files: `runtime.pid`
+naming a live Harpoon process, anything holding the disk image **open for writing** (a read-only reader such as an indexer does not count),
+or anything holding a lock file. If `lsof` is missing they refuse, because "found nothing" is only evidence when the check ran. They cannot
+see other users' processes. `regression-install-safeguards.sh` runs the check block of each script against fixtures.
+
 ## Evidence for the framework's behavior
 
 [`docs/evidence/uc-001-vz-disk-ownership/`](evidence/uc-001-vz-disk-ownership/README.md) holds the experiment procedure, the programs and the
@@ -115,7 +146,8 @@ the framework's disk lock (on the tested macOS version) and by the legacy lock i
 
 | Test | Covers | Needs |
 |---|---|---|
-| `harpoon/regression-runtime-ownership.sh` | The sources compiled with `harpoon/regression-runtime-ownership-test.swift`, then **12 mutation checks**: each safeguard is disabled in a copy and the same tests must fail. | A Mac with Xcode tools. Stops with "NOT RUN" (exit 3) if memory pressure or swap is short; that is never a pass. |
+| `harpoon/regression-runtime-ownership.sh` | The sources compiled with `harpoon/regression-runtime-ownership-test.swift` (about 110 checks), then **18 mutation checks**: each safeguard is disabled in a copy and the same tests must fail. Its resource guard has a self-test, including the no-swap case of a CI runner. | A Mac with Xcode tools. Stops with "NOT RUN" (exit 3) if memory pressure is critical or a *large* swap is nearly used up; that is never a pass. |
+| `harpoon/regression-install-safeguards.sh` | The ownership check block of `install.sh` and `uninstall.sh`, against fixtures and a fake `$HOME`. | Nothing; never installs or removes anything. |
 | `harpoon/regression-runtime-ownership-engine.sh` | A built `harpoon run` in throwaway namespaces: occupied namespace, writer-held disk, read-only holder, live endpoint owner, lock location. The `--disk` production-isolation checks run only with `HARPOON_DISPOSABLE_HOME=1` (CI). It can never boot a VM (nonexistent `--kernel`). | A built binary. Hosted CI cannot virtualize, so checks that must get past the support check report SKIP there. |
 | `harpoon/regression-resource-safeguards.sh` | Memory admission, including the registry location change. | Xcode tools |
 | `harpoon/regression-lifecycle-isolation.sh`, `harpoon/regression-engine-ownership.sh` | Isolated namespaces never touch the production lock directory or the legacy lock. | CI only: they inspect production paths by design, so do not run them on a Mac that is serving. |

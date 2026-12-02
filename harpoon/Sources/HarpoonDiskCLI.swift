@@ -221,7 +221,7 @@ func growBackingFile(_ backing: String, to requested: UInt64) -> Int32 {
     // Grown through ONE descriptor of the planned inode, held under an exclusive non-blocking lock for the change only (DiskMutation):
     // refused while a VM or any other process has the disk, and it never follows the pathname to a different file. The lock is gone
     // before this returns, so a VM can start afterwards. Grow-only: the old filesystem stays valid until the guest expands it.
-    switch DiskMutation.growExisting(path: backing, to: requested, expecting: ProcessScan.Identity(dev: UInt32(bitPattern: devBefore), ino: UInt64(inoBefore))) {
+    switch DiskMutation.growExisting(path: backing, to: requested, expecting: ProcessScan.Identity(dev: UInt32(bitPattern: devBefore), ino: UInt64(inoBefore)), settle: 3) {
     case .success: break
     case .failure(let why):
         cliError("refused: \(why.message)")

@@ -8,15 +8,35 @@ if harpoon status 2>&1 | grep -q "running" 2>/dev/null; then
   echo "[uninstall] Harpoon is running. Run 'harpoon stop' first." >&2
   exit 1
 fi
-# `harpoon status` can be wrong about a live engine whose runtime files are gone, and --purge deletes the persistent disk. Anything holding
-# the disk image or a lock open stops the uninstall (a snapshot; it cannot see other users' processes).
-SUPPORT_DIR="$HOME/Library/Application Support/Harpoon"
-for f in "$SUPPORT_DIR/data/harpoon-root.img" "$SUPPORT_DIR/run/harpoon.lock" /tmp/harpoon.lock; do
-  if [ -e "$f" ] && /usr/sbin/lsof -t -- "$f" >/dev/null 2>&1; then
-    echo "[uninstall] Harpoon appears to be running ($f is in use). Stop it and confirm its virtualization helper has exited first." >&2
-    exit 1
-  fi
+# `harpoon status` can be wrong about a live engine whose runtime files are gone, and --purge deletes the persistent disk. Evidence that
+# does not depend on /tmp files stops the uninstall (a snapshot; it cannot see other users' processes).
+# --- ownership check begin
+SUPPORT="$HOME/Library/Application Support/Harpoon"
+# (overridable only so the test can run this block against fixtures)
+LSOF="${HARPOON_LSOF:-/usr/sbin/lsof}"
+LEGACY_LOCK="${HARPOON_LEGACY_LOCK:-/tmp/harpoon.lock}"
+# If this cannot be checked, do not proceed: "found nothing" is only evidence when the check ran.
+if [ ! -x "$LSOF" ]; then
+  echo "[uninstall] cannot verify whether Harpoon is running ($LSOF is missing); not proceeding." >&2
+  exit 1
+fi
+busy=""
+# 1. the pid file names a live Harpoon process
+if [ -r "$SUPPORT/runtime.pid" ]; then
+  pid="$(tr -dc '0-9' < "$SUPPORT/runtime.pid" 2>/dev/null || true)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -q harpoon; then busy="runtime.pid names live process $pid"; fi
+fi
+# 2. something has the persistent disk image open for writing (a running VM and its helper always do; a read-only reader such as an
+#    indexer or backup does not count), or holds a lock file open
+if [ -z "$busy" ] && [ -e "$SUPPORT/data/harpoon-root.img" ] && "$LSOF" -Fa -- "$SUPPORT/data/harpoon-root.img" 2>/dev/null | grep -qE '^a[wu]'; then busy="the disk image is open for writing"; fi
+for f in "$SUPPORT/run/harpoon.lock" "$LEGACY_LOCK"; do
+  if [ -z "$busy" ] && [ -e "$f" ] && "$LSOF" -t -- "$f" >/dev/null 2>&1; then busy="$f is held open"; fi
 done
+if [ -n "$busy" ]; then
+  echo "[uninstall] Harpoon appears to be running ($busy). Run 'harpoon stop', confirm the engine and its virtualization helper have exited, then try again." >&2
+  exit 1
+fi
+# --- ownership check end
 if [ ! -w "$PREFIX/bin" ] && [ -f "$PREFIX/bin/harpoon" ]; then SUDO="sudo"; else SUDO=""; fi
 if [ -f "$PREFIX/bin/harpoon" ]; then
   $SUDO rm -f "$PREFIX/bin/harpoon"

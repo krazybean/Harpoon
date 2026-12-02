@@ -242,11 +242,14 @@ guard VZVirtualMachine.isSupported else {
 }
 
 config.diskURL = RuntimeConfig.provisionedRootDisk(for: config.diskURL) // first run only; an explicit --disk / HARPOON_DISK is left alone
+let acknowledgedPids = ProcessScan.acknowledgedFromEnvironment()
+if !acknowledgedPids.isEmpty { log("HARPOON_OWNERSHIP_ACKNOWLEDGED_UNINSPECTABLE_PIDS \(acknowledgedPids.sorted())") }
 // Evidence, not a lock (a snapshot; see ProcessScan): another process with the disk open for writing, or a live holder of this namespace's
 // endpoints (whatever disk it uses), refuses the start. Read-only holders are ignored. An unreadable relevant process fails closed.
 if let refusal = namespaceOwnership.verifyNoForeignOwner(
     diskPath: FileManager.default.fileExists(atPath: config.diskURL.path) ? config.diskURL.path : nil,
-    socketPaths: [config.dockerSocketPath, config.mgmtSocketPath, config.balloonControlPath]) {
+    socketPaths: [config.dockerSocketPath, config.mgmtSocketPath, config.balloonControlPath],
+    settle: 5) {   // a restart starts while the previous engine's helper is still exiting; wait for that, then refuse what remains
     log("HARPOON_OWNERSHIP_REFUSED step=scan \(refusal.message)")
     fputs(refusal.exitCode == 10 ? "HARPOON_ALREADY_RUNNING\n\(refusal.message)\n" : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)\n", stderr)
     exit(refusal.exitCode)

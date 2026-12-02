@@ -55,6 +55,9 @@ HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-engine-ownership
 say "Run runtime ownership regression (real sources, mutation-checked; no VM, no production path)"
 sh harpoon/regression-runtime-ownership.sh
 
+say "Run installer safeguards (fixtures and a fake HOME only; never installs or removes anything)"
+sh harpoon/regression-install-safeguards.sh
+
 say "Run engine-level ownership checks (private namespaces, no VM; production-disk checks only on a disposable CI home)"
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then export HARPOON_DISPOSABLE_HOME=1; fi
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-ownership-engine.sh

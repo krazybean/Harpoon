@@ -11,18 +11,37 @@ fi
 if [ ! -d "$SRC/bin" ]; then echo "[install] staged bin not found at $SRC/bin" >&2; exit 1; fi
 PREFIX="/usr/local"
 if [ "$(uname -m)" != "arm64" ]; then echo "[install] only arm64 supported" >&2; exit 1; fi
-# Refuse while any Harpoon engine may be running. The evidence is a process holding the persistent disk image or a lock open: the old
-# /tmp lock file (which macOS housekeeping can delete under a live engine) is checked as well but is NOT trusted on its own. A process
-# with the image open is the strongest sign, because a running VM (and its virtualization helper) always has it open. This is a snapshot
-# and cannot see other users' processes. Upgrading from an engine started before the ownership fix needs a controlled `harpoon stop`
-# and confirmation that its virtualization helper has exited (see docs/runtime-ownership.md).
+# Refuse while any Harpoon engine may be running, using evidence that does not depend on /tmp files (macOS housekeeping can delete the
+# old lock file under a live engine, so it is checked but never trusted alone). This is a snapshot and cannot see other users' processes.
+# Upgrading from an engine started before the ownership fix needs a controlled `harpoon stop` and confirmation that its virtualization
+# helper has exited (see docs/runtime-ownership.md).
+# --- ownership check begin
 SUPPORT="$HOME/Library/Application Support/Harpoon"
-for f in "$SUPPORT/data/harpoon-root.img" "$SUPPORT/run/harpoon.lock" /tmp/harpoon.lock; do
-  if [ -e "$f" ] && /usr/sbin/lsof -t -- "$f" >/dev/null 2>&1; then
-    echo "[install] Harpoon appears to be running ($f is in use). Run 'harpoon stop', confirm the engine and its virtualization helper have exited, then install again." >&2
-    exit 1
-  fi
+# (overridable only so the test can run this block against fixtures)
+LSOF="${HARPOON_LSOF:-/usr/sbin/lsof}"
+LEGACY_LOCK="${HARPOON_LEGACY_LOCK:-/tmp/harpoon.lock}"
+# If this cannot be checked, do not proceed: "found nothing" is only evidence when the check ran.
+if [ ! -x "$LSOF" ]; then
+  echo "[install] cannot verify whether Harpoon is running ($LSOF is missing); not proceeding." >&2
+  exit 1
+fi
+busy=""
+# 1. the pid file names a live Harpoon process
+if [ -r "$SUPPORT/runtime.pid" ]; then
+  pid="$(tr -dc '0-9' < "$SUPPORT/runtime.pid" 2>/dev/null || true)"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -q harpoon; then busy="runtime.pid names live process $pid"; fi
+fi
+# 2. something has the persistent disk image open for writing (a running VM and its helper always do; a read-only reader such as an
+#    indexer or backup does not count), or holds a lock file open
+if [ -z "$busy" ] && [ -e "$SUPPORT/data/harpoon-root.img" ] && "$LSOF" -Fa -- "$SUPPORT/data/harpoon-root.img" 2>/dev/null | grep -qE '^a[wu]'; then busy="the disk image is open for writing"; fi
+for f in "$SUPPORT/run/harpoon.lock" "$LEGACY_LOCK"; do
+  if [ -z "$busy" ] && [ -e "$f" ] && "$LSOF" -t -- "$f" >/dev/null 2>&1; then busy="$f is held open"; fi
 done
+if [ -n "$busy" ]; then
+  echo "[install] Harpoon appears to be running ($busy). Run 'harpoon stop', confirm the engine and its virtualization helper have exited, then try again." >&2
+  exit 1
+fi
+# --- ownership check end
 echo "[install] installing to $PREFIX..." >&2
 # need privilege for /usr/local
 if [ ! -w "$PREFIX/bin" ] && [ ! -w "$PREFIX" ]; then

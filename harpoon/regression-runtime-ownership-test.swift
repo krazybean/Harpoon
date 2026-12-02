@@ -5,6 +5,7 @@ import Darwin
 // No VM, no engine, no production path. Every file lives in one throwaway directory under /tmp; holders and engines are child processes.
 // Child modes (this binary re-executed): `engine <lockDir> <sock|-> <disk|-> <legacyLock|->`, `create <template> <dest> <bytes>`.
 
+setvbuf(stdout, nil, _IOLBF, 0)   // one line at a time, so a log shows how far a run got
 let args = CommandLine.arguments
 
 func bindListener(_ path: String, backlog: Int32) -> Int32 {
@@ -75,6 +76,16 @@ func isUnverifiable(_ r: EngineOwnership.Refusal?) -> Bool { if case .unverifiab
 func exLockFree(_ path: String) -> Bool { let fd = open(path, O_RDONLY); defer { close(fd) }; let ok = flock(fd, LOCK_EX | LOCK_NB) == 0; if ok { flock(fd, LOCK_UN) }; return ok }
 
 // ------------------------------------------------------------------------------------------------------------------------------------
+section("0. a whole-system scan is cheap (it sits on the start path and inside the settle window)")
+do {
+    let probeFile = base + "/scan-cost.img"; FileManager.default.createFile(atPath: probeFile, contents: Data(count: 4096))
+    let t0 = Date(); _ = ProcessScan.run(disk: ProcessScan.identity(ofPath: probeFile), socketPaths: [base + "/scan-cost.sock"]); let one = Date().timeIntervalSince(t0)
+    let ok = one < 1.5
+    print(ok ? "  ok   one whole-system scan took \(String(format: "%.0f", one * 1000)) ms" : "  FAIL one whole-system scan took \(String(format: "%.1f", one)) s: every start and every settle window would be slow, so nothing below is meaningful")
+    if !ok { cleanup(); print("RESULT: stopped early, scans are too slow"); exit(1) }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------
 section("A. persistent directories and admission registry")
 do {
     let d = p("run/a/b")
@@ -131,6 +142,11 @@ do {
     require(isUnverifiable(r) && r?.exitCode == 12, "a process that cannot be inspected refuses with exit 12, it is not treated as absent")
     c.stop()
     let c2 = py(holderPy, disk, "ro"); require(isUnverifiable(verdict(unreadable: [c2.pid])), "…even when it would only have held the file read-only"); c2.stop()
+    // The real process table, with a disk AND a socket target so every descriptor kind is read. On an ordinary Mac several system agents
+    // have one descriptor the kernel refuses to describe; that must be recorded but must never make the scan incomplete.
+    let full = ProcessScan.run(disk: ProcessScan.identity(ofPath: disk), socketPaths: [p("ns/never-bound.sock")])
+    let tolerated = full.gaps.filter { $0.reason.hasPrefix("cannot read a descriptor") }
+    require(tolerated.allSatisfy { !$0.blocking }, "a single descriptor the kernel will not describe never makes a scan incomplete (\(tolerated.count) such descriptors on this host, all tolerated)")
     let r2 = ProcessScan.run(disk: ProcessScan.identity(ofPath: disk), socketPaths: [])
     require(r2.complete == (r2.tableError == nil && r2.gaps.filter { $0.blocking }.isEmpty), "a scan is complete exactly when no process of this user (or of unknown owner) was uninspectable; other users' processes are non-blocking gaps")
 }
@@ -193,6 +209,10 @@ do {
     write(p("data/.stale.img.provisioning-999999-x"), bytes: 10); write(p("data/.stale.img.provisioning-\(getpid())-x"), bytes: 10)
     _ = DiskProvisioning.createFromTemplate(template: tmpl, dest: p("data/stale.img"), bytes: nil)
     require(!FileManager.default.fileExists(atPath: p("data/.stale.img.provisioning-999999-x")) && FileManager.default.fileExists(atPath: p("data/.stale.img.provisioning-\(getpid())-x")), "a dead creator's temporary file is removed, a live one's is not")
+    symlink(tmpl, p("template-link.img"))
+    require(DiskProvisioning.createFromTemplate(template: p("template-link.img"), dest: p("data/fromlink.img"), bytes: nil) == .created, "a symlinked template is resolved and used")
+    var lst = stat(); lstat(p("data/fromlink.img"), &lst)
+    require((lst.st_mode & S_IFMT) == S_IFREG && size(p("data/fromlink.img")) == 1 << 20, "…and the new disk is a regular file of the template's size, not a link")
     if case .failed = DiskProvisioning.createFromTemplate(template: p("missing"), dest: p("data/never.img"), bytes: nil) { require(!FileManager.default.fileExists(atPath: p("data/never.img")), "a missing template creates nothing") } else { require(false, "missing template must fail") }
 }
 
@@ -288,19 +308,28 @@ do {
     require(EngineOwnership.foreignOwnerRefusal(diskPath: diskA, socketPaths: []) == nil, "…and the restart is accepted once it has exited")
 }
 
-section("H. legacy engines")
+section("H. legacy engines and the legacy lock")
 do {
     let lockDir = p("h-lock"); let legacy = p("h-legacy.lock")
     let old = py(lockPy, legacy)
+    let inoBefore = ProcessScan.identity(ofPath: legacy)
     if case .failure(let rf) = EngineOwnership.acquireNamespace(lockDir: lockDir, legacyLockPath: legacy) { require(rf.exitCode == 10, "an older engine holding the legacy lock refuses the start (exit 10)") } else { require(false, "legacy held") }
+    require(ProcessScan.identity(ofPath: legacy) == inoBefore && !exLockFree(legacy), "…and its lock file was not replaced, truncated or released by the attempt")
     old.stop()
     guard case .success(let own) = EngineOwnership.acquireNamespace(lockDir: lockDir, legacyLockPath: legacy) else { fatalError() }
     require(own.legacyLock != nil, "an existing, unheld legacy lock is taken so older tools still see a running engine")
     if case .held = FileLock.acquire(legacy, create: false) { require(true, "…and it is held while the engine runs") } else { require(false, "legacy lock not held") }
     _ = own
-    let none = p("h-absent.lock"); let lockDir3 = p("h-lock3")
-    guard case .success(let o3) = EngineOwnership.acquireNamespace(lockDir: lockDir3, legacyLockPath: none) else { fatalError() }
-    require(o3.legacyLock == nil && !FileManager.default.fileExists(atPath: none), "a missing legacy lock is NOT created or recreated")
+    // absent at startup: created and held, never depended on, and never recreated while the engine runs
+    let fresh = p("h-fresh.lock"); let lockDir3 = p("h-lock3")
+    guard case .success(let o3) = EngineOwnership.acquireNamespace(lockDir: lockDir3, legacyLockPath: fresh) else { fatalError() }
+    require(o3.legacyLock != nil && FileManager.default.fileExists(atPath: fresh), "a missing legacy lock is created at startup (production), so older binaries still see the engine")
+    if case .held = FileLock.acquire(fresh, create: false) { require(true, "…and it is held") } else { require(false, "fresh legacy lock not held") }
+    unlink(fresh); usleep(800_000)
+    require(!FileManager.default.fileExists(atPath: fresh), "…and it is NOT recreated while the engine runs (housekeeping may remove it; nothing depends on it)")
+    // a namespace that passes no legacy path (every isolated test namespace) never creates one
+    let never = p("h-never.lock"); guard case .success(let o4) = EngineOwnership.acquireNamespace(lockDir: p("h-lock4"), legacyLockPath: nil) else { fatalError() }
+    require(o4.legacyLock == nil && !FileManager.default.fileExists(atPath: never), "an isolated namespace takes no legacy lock")
     // an older engine whose lock file vanished is still caught through the disk it has open
     let ghost = p("h-ghost.img"); write(ghost, bytes: 4096); let oldEngine = py(holderPy, ghost, "rw", "flock")
     require(isHeld(o3.verifyNoForeignOwner(diskPath: ghost, socketPaths: [])), "an older engine with no lock file is detected by the writer it leaves on the disk")
@@ -329,6 +358,61 @@ do {
     h.stop()
     let ro = py(holderPy, d, "ro"); require(DiskInUse.evidence(diskPath: d, predating: Date().addingTimeInterval(1)) == nil, "a read-only holder is not evidence"); ro.stop()
     require(DiskInUse.evidence(diskPath: p("j-missing.img"), predating: Date()) == nil, "an unreadable path yields no claim")
+}
+
+
+section("K. a restart is not mistaken for a competitor, and a competitor is not waved through")
+do {
+    let d = p("k.img"); write(d, bytes: 4096)
+    let leavingPy = "import os,sys,time\nfd=os.open(sys.argv[1],os.O_RDWR)\nprint('ready',flush=True)\ntime.sleep(0.7)"   // exits by itself 0.7 s later
+    let a = py(leavingPy, d)
+    require(isHeld(EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], settle: 0)), "with no settle window, a holder that is about to exit refuses the start")
+    a.proc.waitUntilExit()
+    let b = py(leavingPy, d); let t0 = Date()
+    let r = EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], settle: 5)
+    require(r == nil && Date().timeIntervalSince(t0) < 3, "with a settle window the same holder is waited out and the start is accepted (\(String(format: "%.2f", Date().timeIntervalSince(t0)))s)")
+    b.proc.waitUntilExit()
+    let stay = py(holderPy, d, "rw"); let t1 = Date()
+    let r2 = EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], settle: 1)
+    require(isHeld(r2) && Date().timeIntervalSince(t1) >= 0.9, "a holder that stays is still refused once the window is up (after \(String(format: "%.2f", Date().timeIntervalSince(t1)))s)")
+    stay.stop()
+    let m = p("k-mut.img"); write(m, bytes: 4096)
+    let c = py(leavingPy, m)
+    if case .failure(.notOwned) = DiskMutation.growExisting(path: m, to: 8192, settle: 0) { require(true, "a disk change right after a VM stopped is refused without a settle window") } else { require(false, "no-settle mutation") }
+    c.proc.waitUntilExit()
+    let c2 = py(leavingPy, m)
+    if case .success = DiskMutation.growExisting(path: m, to: 8192, settle: 5) { require(size(m) == 8192, "…and succeeds once the helper has let go, within the window") } else { require(false, "settle mutation") }
+    c2.proc.waitUntilExit()
+}
+
+section("L. an operator's acknowledgement is per process and never hides what can be inspected")
+do {
+    let d = p("l.img"); write(d, bytes: 4096)
+    let h = py(holderPy, d, "rw")
+    let blind = EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], unreadable: [h.pid], acknowledged: [])
+    require(isUnverifiable(blind) && (blind?.message.contains(ProcessScan.acknowledgeVariable) ?? false) && (blind?.message.contains("\(h.pid)") ?? false), "an uninspectable process refuses, naming the pid and how to acknowledge it")
+    require(EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], unreadable: [h.pid], acknowledged: [h.pid]) == nil, "…and acknowledging exactly that pid lets the start proceed (the operator's call)")
+    require(isUnverifiable(EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], unreadable: [h.pid], acknowledged: [h.pid + 1])), "…while acknowledging a different pid does not")
+    require(isHeld(EngineOwnership.foreignOwnerRefusal(diskPath: d, socketPaths: [], acknowledged: [h.pid])), "an acknowledged pid that CAN be inspected is still refused: acknowledgement hides nothing visible")
+    h.stop()
+    require(ProcessScan.acknowledged(from: " 12, 34 ,x,1,-5,,99999999999") == [12, 34], "the variable is parsed strictly (numbers above 1 only)")
+    require(ProcessScan.acknowledged(from: nil).isEmpty, "unset means nothing is acknowledged")
+}
+
+section("M. processes that exit while the scan runs are not gaps, and a scan is cheap")
+do {
+    let diskId = ProcessScan.identity(ofPath: disk)
+    let t0 = Date(); _ = ProcessScan.run(disk: diskId, socketPaths: [p("ns/never-bound.sock")]); let one = Date().timeIntervalSince(t0)
+    require(one < 1.5, "a whole-system scan takes \(String(format: "%.0f", one * 1000)) ms (it is on the start path and inside the settle window: it must stay far under a second)")
+    let stop = p("churn-stop")
+    let churn = Process(); churn.executableURL = URL(fileURLWithPath: "/bin/sh")
+    churn.arguments = ["-c", "while [ ! -e '\(stop)' ]; do /usr/bin/true & /usr/bin/true & /usr/bin/true & wait; done"]
+    try! churn.run()
+    var scans = 0, incomplete = 0
+    let end = Date().addingTimeInterval(20)
+    while scans < 25 && Date() < end { let r = ProcessScan.run(disk: diskId, socketPaths: []); scans += 1; if !r.complete { incomplete += 1 } }
+    write(stop, bytes: 1); churn.waitUntilExit()
+    require(scans >= 25 && incomplete == 0, "\(scans) scans while processes were being created and destroyed continuously: \(incomplete) incomplete")
 }
 
 cleanup()

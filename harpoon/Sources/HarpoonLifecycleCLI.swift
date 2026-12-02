@@ -103,6 +103,25 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
         try? FileManager.default.removeItem(at: HarpoonPaths.jsonFile)
     }
 
+    // Ownership evidence BEFORE anything is changed on disk, so a refusal leaves a running engine's files (its log, in particular) alone.
+    // An isolated namespace never uses the production disk, by alias or hard link. Then an early, advisory check (a snapshot; the engine
+    // runs the same one for itself before it boots anything and decides): another writer of the disk, or a live holder of this namespace's
+    // endpoints, refuses. It waits briefly (settle) so that a restart does not mistake the previous engine's helper, still exiting, for a
+    // competitor. A disk that does not exist yet has no holders.
+    do {
+        let early = resolveConfigFromArgs(args)
+        if let why = HarpoonRoots.isolationDiskError(early.diskURL.path) {
+            cliError(why)
+            return 5
+        }
+        if let refusal = EngineOwnership.foreignOwnerRefusal(diskPath: FileManager.default.fileExists(atPath: early.diskURL.path) ? early.diskURL.path : nil,
+                                                             socketPaths: [early.dockerSocketPath, early.mgmtSocketPath, early.balloonControlPath], settle: 3) {
+            if refusal.exitCode == 10 { cliError("HARPOON_ALREADY_RUNNING") }
+            cliError(refusal.exitCode == 10 ? refusal.message : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)")
+            return refusal.exitCode
+        }
+    }
+
     if let err = ensureAppSupport() {
         cliError(err)
         return 1
@@ -149,17 +168,6 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
           diskIdentity(at: cfg.diskURL.path) != nil else {
         cliError("persistent Docker root disk missing or identity invalid: \(cfg.diskURL.path)")
         return 1
-    }
-    // An isolated namespace never uses the production disk, by alias or hard link.
-    if let why = HarpoonRoots.isolationDiskError(cfg.diskURL.path) {
-        cliError(why)
-        return 5
-    }
-    // Early and advisory (a snapshot): the engine runs the same check for itself before it boots anything. Nothing is held here.
-    if let refusal = EngineOwnership.foreignOwnerRefusal(diskPath: cfg.diskURL.path, socketPaths: [cfg.dockerSocketPath, cfg.mgmtSocketPath, cfg.balloonControlPath]) {
-        if refusal.exitCode == 10 { cliError("HARPOON_ALREADY_RUNNING") }
-        cliError(refusal.exitCode == 10 ? refusal.message : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)")
-        return refusal.exitCode
     }
     // parse passthrough for child
     let parsed = parseResourceArgs(args)
