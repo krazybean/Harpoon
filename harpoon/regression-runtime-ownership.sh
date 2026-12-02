@@ -85,6 +85,7 @@ M expectedid    'if let want = expecting, want != id {' 'if false {'
 M settlescan    'if r == nil || Date() >= deadline { return r }' 'if true { return r }'
 M settlemut     'if Date() >= deadline { return .failure(why) }' 'if true { return .failure(why) }'
 M legacycreate  'switch FileLock.acquire(lp, create: true) {' 'switch FileLock.acquire(lp, create: false) {'
+M fdleak        'let e = errno; close(fd)' 'let e = errno'
 M templatelink  'let template = String(cString: rbuf)' 'let template = template'
 mutate "$PS" ackpid 'let ack = wouldBlock && acknowledged.contains(pid)' 'let ack = false'
 expect_fail ackpid "$tmp/mut/ackpid/ProcessScan.swift" "$RO" "$MA"
@@ -92,4 +93,4 @@ mutate "$PS" rechecknarrow 'if listed.failed != 0 && (owner.uid == nil || owner.
 expect_fail rechecknarrow "$tmp/mut/rechecknarrow/ProcessScan.swift" "$RO" "$MA"
 mutate "$MA" legacyscan 'if let legacy = legacyDirectory {' 'if let legacy = Optional<String>.none {'
 expect_fail legacyscan "$PS" "$RO" "$tmp/mut/legacyscan/MemoryAdmission.swift"
-echo "runtime ownership: ALL PASSED (guard self-test, tests and 18 mutation checks)"
+echo "runtime ownership: ALL PASSED (guard self-test, tests and 19 mutation checks)"

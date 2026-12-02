@@ -415,6 +415,34 @@ do {
     require(scans >= 25 && incomplete == 0, "\(scans) scans while processes were being created and destroyed continuously: \(incomplete) incomplete")
 }
 
+section("N. error paths leak no descriptors and leave no lock held")
+do {
+    func openFds() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? []).count }
+    let lockDir = p("n-lock"); precondition(PrivateDirectory.ensure(lockDir) == nil)
+    let img = p("n.img"); write(img, bytes: 4096); write(p("n-plain-file"), bytes: 1); write(p("n-template.img"), bytes: 4096)
+    let vzLike = py(holderPy, img, "rw", "flock")           // refuses mutations
+    let other = py(lockPy, lockDir + "/harpoon.lock")       // holds the namespace
+    let legacyHeld = p("n-legacy.lock"); let legacyHolder = py(lockPy, legacyHeld)
+    func exercise() {
+        _ = EngineOwnership.acquireNamespace(lockDir: lockDir, legacyLockPath: nil)                      // refused: held
+        _ = EngineOwnership.acquireNamespace(lockDir: p("n-lock-b"), legacyLockPath: legacyHeld)         // refused after taking the run lock
+        _ = DiskMutation.growExisting(path: img, to: 8192)                                               // refused: owned elsewhere
+        _ = DiskMutation.growExisting(path: p("n-missing.img"), to: 8192)                                // refused: cannot open
+        _ = DiskProvisioning.createFromTemplate(template: p("n-missing-template"), dest: p("n-new.img"), bytes: nil)   // fails
+        _ = DiskProvisioning.createFromTemplate(template: p("n-template.img"), dest: p("n-plain-file"), bytes: nil)    // already exists
+        _ = PrivateDirectory.ensure(p("n-plain-file"))                                                   // refused
+        _ = SocketRemoval.removeStale(path: p("n-plain-file"), ownership: nil)                           // refused
+    }
+    exercise()                       // warm up anything lazily opened
+    let before = openFds()
+    for _ in 0..<40 { exercise() }
+    require(openFds() == before, "40 rounds through every refusal path leave the descriptor count at \(before) (it is \(openFds()) now)")
+    other.stop(); vzLike.stop()
+    require(exLockFree(p("n-lock-b") + "/harpoon.lock"), "a start refused by the legacy lock does not keep the namespace lock it had just taken")
+    legacyHolder.stop()
+    if case .success(let o) = EngineOwnership.acquireNamespace(lockDir: lockDir, legacyLockPath: nil) { require(true, "…and the namespace is free for the next start once its holder is gone"); _ = o } else { require(false, "namespace not free after the holder exited") }
+}
+
 cleanup()
 print(failures == 0 ? "RESULT: all runtime ownership tests passed" : "RESULT: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
