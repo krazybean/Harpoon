@@ -5,13 +5,12 @@ extension BridgeSet {
 // MARK: - Management channel (Stage 3A) vsock 2377, unix 0600, no TCP, no SSH
 func startMgmtBridge() -> Bool {
     guard vsockDevice != nil else { log("HARPOON_MGMT_BRIDGE_SKIP no vsock"); return true }
-    if FileManager.default.fileExists(atPath: config.mgmtSocketPath) {
-        if isSocketLive(config.mgmtSocketPath) {
-            log("HARPOON_ALREADY_RUNNING mgmt \(config.mgmtSocketPath) in use")
-            return false
-        }
-        log("HARPOON_STALE_CLEANUP removing stale \(config.mgmtSocketPath)")
-        try? FileManager.default.removeItem(atPath: config.mgmtSocketPath)
+    switch SocketRemoval.removeStale(path: config.mgmtSocketPath, ownership: activeOwnership) {
+    case .absent: break
+    case .removed: log("HARPOON_STALE_CLEANUP removed stale \(config.mgmtSocketPath) (ownership proven)")
+    case .refused(let why):
+        log("HARPOON_SOCKET_STALE_REFUSED path=\(config.mgmtSocketPath) reason=\(why)")
+        return false
     }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { log("HARPOON_MGMT_FAILED socket \(String(cString:strerror(errno)))"); return false }

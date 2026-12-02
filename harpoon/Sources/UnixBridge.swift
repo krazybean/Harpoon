@@ -6,13 +6,13 @@ extension BridgeSet {
 
 @discardableResult
 func startUnixBridge() -> Bool {
-    if FileManager.default.fileExists(atPath: config.dockerSocketPath) {
-        if isSocketLive(config.dockerSocketPath) {
-            log("HARPOON_ALREADY_RUNNING dockerSocket \(config.dockerSocketPath) in use")
-            return false
-        }
-        log("HARPOON_STALE_CLEANUP removing stale \(config.dockerSocketPath)")
-        try? FileManager.default.removeItem(atPath: config.dockerSocketPath)
+    // A leftover node is removed only with proven ownership of the namespace and endpoint (SocketRemoval); a failed connection is never enough.
+    switch SocketRemoval.removeStale(path: config.dockerSocketPath, ownership: activeOwnership) {
+    case .absent: break
+    case .removed: log("HARPOON_STALE_CLEANUP removed stale \(config.dockerSocketPath) (ownership proven)")
+    case .refused(let why):
+        log("HARPOON_SOCKET_STALE_REFUSED path=\(config.dockerSocketPath) reason=\(why)")
+        return false
     }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else {

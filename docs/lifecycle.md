@@ -47,7 +47,7 @@ It does not mutate shell env.
 
 `harpoon start` does:
 
-1. Check already-running via `flock(/tmp/harpoon.lock)` probe and PID liveness. If held, prints `HARPOON_ALREADY_RUNNING` and exits 10 without unlinking existing sockets.
+1. Check already-running via the `flock` probe of the namespace lock (`~/Library/Application Support/Harpoon/run/harpoon.lock`, plus the legacy `/tmp/harpoon.lock` if it exists), PID liveness and a process scan for other writers of the disk (see [runtime ownership](runtime-ownership.md)). If held, prints `HARPOON_ALREADY_RUNNING` and exits 10 without unlinking existing sockets.
 2. Ensure runtime dir, rotate `harpoon.log` → `harpoon.log.1`.
 3. Spawn `harpoon run` via `Process` with stdin = nullDevice, stdout/stderr → `harpoon.log`, child survives terminal exit (orphaned to launchd).
 4. Write `runtime.pid` and `runtime.json` (pid, startedAt, cpus, memoryMiB, diskPath, socketPath, uuid, binary).
@@ -71,7 +71,7 @@ Preferred durable location:
 Ephemeral:
 
 ```
-/tmp/harpoon.lock          # flock single-instance
+~/Library/Application Support/Harpoon/run/harpoon.lock   # flock single-instance (persistent; see runtime-ownership.md)
 /tmp/harpoon-docker.sock   # 0600 docker bridge
 /tmp/harpoon-control       # 0600 balloon control
 /tmp/harpoon-stop          # sandbox fallback stop signal
@@ -86,7 +86,7 @@ Metadata is not authoritative; live state (process liveness, lock, socket, Docke
 `harpoon status` checks live state, not just pid file:
 
 1. pid file exists + `kill(pid,0)` + `proc_pidpath` harpoon check
-2. `/tmp/harpoon.lock` flock probe
+2. namespace lock flock probe (`run/harpoon.lock`, and the legacy `/tmp/harpoon.lock` if present)
 3. socket exists + `connect()` or `HARPOON_RUNNING` in log (sandbox fallback)
 4. optional Docker API via socket
 

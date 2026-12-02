@@ -14,7 +14,8 @@ pass() { echo "PASS: $*"; }
 [ -x "$BIN" ] || fail "Harpoon binary not found/executable: $BIN"
 
 PROD_LOCK=/tmp/harpoon.lock
-prod_fp() { if [ -e "$PROD_LOCK" ]; then stat -f '%i %m %z' "$PROD_LOCK"; else echo absent; fi; }
+PROD_RUN_LOCK="$HOME/Library/Application Support/Harpoon/run/harpoon.lock"
+prod_fp() { for l in "$PROD_LOCK" "$PROD_RUN_LOCK"; do if [ -e "$l" ]; then stat -f '%i %m %z' "$l"; else echo absent; fi; done; }
 BEFORE="$(prod_fp)"
 
 TMP="$(mktemp -d /tmp/harpoon-ownership.XXXXXX)"

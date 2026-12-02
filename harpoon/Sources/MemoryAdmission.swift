@@ -1,7 +1,8 @@
 import Foundation
 
 /// Host-wide guest-memory admission. Every engine, whatever its HARPOON_TEST_TMPDIR namespace, registers one reservation file in a
-/// per-user directory under the REAL /tmp and holds an exclusive flock on it for its whole life. The kernel drops that lock when the
+/// per-user directory under ~/Library/Application Support/Harpoon/run (persistent: macOS housekeeping sweeps /tmp and removes files that
+/// nobody writes to, which made a live engine's reservation vanish) and holds an exclusive flock on it for its whole life. The kernel drops that lock when the
 /// process dies, so "live" is never a guess from a pid: a file whose lock can be taken has no owner and is reclaimed. Deciding and
 /// registering happen under one admission lock, so concurrent starts are serialized and cannot both fit into the same headroom.
 enum MemoryAdmission {
@@ -32,11 +33,16 @@ enum MemoryAdmission {
         case unavailable(String)
     }
 
-    static func defaultDirectory() -> String { "/tmp/harpoon-admission-\(getuid())" }
+    static func defaultDirectory() -> String {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Harpoon/run/admission").path
+    }
+    /// The pre-UC-001 registry. Read-only for the migration: an older engine's live reservation is still counted; nothing there is ever
+    /// created, unlinked or cleaned by a new engine. Remove once no pre-UC-001 engine can be running.
+    static func legacyDirectory() -> String { "/tmp/harpoon-admission-\(getuid())" }
 
     /// `afterDecision` runs between the decision and the registration; tests widen that window to prove the admission lock closes it.
-    static func reserve(requestedMiB: Int, hostMiB: Int, namespace: String, directory: String = defaultDirectory(), afterDecision: (() -> Void)? = nil) -> Outcome {
-        if mkdir(directory, 0o700) != 0 && errno != EEXIST { return .unavailable("cannot create \(directory): \(String(cString: strerror(errno)))") }
+    static func reserve(requestedMiB: Int, hostMiB: Int, namespace: String, directory: String = defaultDirectory(), legacyDirectory: String? = legacyDirectory(), afterDecision: (() -> Void)? = nil) -> Outcome {
+        if let why = PrivateDirectory.mkdirs(directory) { return .unavailable(why) }
         let dirFd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if dirFd < 0 { return .unavailable("cannot open \(directory): \(String(cString: strerror(errno)))") }
         defer { close(dirFd) }
@@ -62,6 +68,21 @@ enum MemoryAdmission {
             let n = read(fd, &buf, buf.count - 1)
             let text = n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : ""
             active.append(text.split(separator: " ").first(where: { $0.hasPrefix("mib=") }).flatMap { Int($0.dropFirst(4)) } ?? unreadableReservationMiB)
+        }
+        if let legacy = legacyDirectory {
+            var lst = stat()
+            if lstat(legacy, &lst) == 0, (lst.st_mode & S_IFMT) == S_IFDIR, lst.st_uid == getuid() {
+                for name in ((try? FileManager.default.contentsOfDirectory(atPath: legacy)) ?? []) where name.hasSuffix(".res") {
+                    let fd = open(legacy + "/" + name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+                    if fd < 0 { continue }
+                    defer { close(fd) }
+                    if flock(fd, LOCK_SH | LOCK_NB) == 0 { flock(fd, LOCK_UN); continue } // nobody holds it: stale, and NOT ours to remove
+                    var buf = [UInt8](repeating: 0, count: 256)
+                    let n = read(fd, &buf, buf.count - 1)
+                    let text = n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : ""
+                    active.append(text.split(separator: " ").first(where: { $0.hasPrefix("mib=") }).flatMap { Int($0.dropFirst(4)) } ?? unreadableReservationMiB)
+                }
+            }
         }
         if let why = failure(requestedMiB: requestedMiB, activeMiB: active, hostMiB: hostMiB) { return .denied(why) }
         afterDecision?()

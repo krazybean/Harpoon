@@ -11,13 +11,18 @@ fi
 if [ ! -d "$SRC/bin" ]; then echo "[install] staged bin not found at $SRC/bin" >&2; exit 1; fi
 PREFIX="/usr/local"
 if [ "$(uname -m)" != "arm64" ]; then echo "[install] only arm64 supported" >&2; exit 1; fi
-# Check if Harpoon is running
-if [ -f /tmp/harpoon.lock ] && /usr/bin/lsof /tmp/harpoon.lock >/dev/null 2>&1; then
-  if harpoon status 2>&1 | grep -q "running" 2>/dev/null || [ -S /tmp/harpoon-docker.sock ]; then
-    echo "[install] Harpoon is running. Please run 'harpoon stop' before installing." >&2
+# Refuse while any Harpoon engine may be running. The evidence is a process holding the persistent disk image or a lock open: the old
+# /tmp lock file (which macOS housekeeping can delete under a live engine) is checked as well but is NOT trusted on its own. A process
+# with the image open is the strongest sign, because a running VM (and its virtualization helper) always has it open. This is a snapshot
+# and cannot see other users' processes. Upgrading from an engine started before the ownership fix needs a controlled `harpoon stop`
+# and confirmation that its virtualization helper has exited (see docs/runtime-ownership.md).
+SUPPORT="$HOME/Library/Application Support/Harpoon"
+for f in "$SUPPORT/data/harpoon-root.img" "$SUPPORT/run/harpoon.lock" /tmp/harpoon.lock; do
+  if [ -e "$f" ] && /usr/sbin/lsof -t -- "$f" >/dev/null 2>&1; then
+    echo "[install] Harpoon appears to be running ($f is in use). Run 'harpoon stop', confirm the engine and its virtualization helper have exited, then install again." >&2
     exit 1
   fi
-fi
+done
 echo "[install] installing to $PREFIX..." >&2
 # need privilege for /usr/local
 if [ ! -w "$PREFIX/bin" ] && [ ! -w "$PREFIX" ]; then

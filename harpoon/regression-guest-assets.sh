@@ -11,7 +11,7 @@ fi
 
 BIN="$TMP/check"
 xcrun swiftc -target "arm64-apple-macosx$(cat "$(dirname "$0")/MIN_MACOS")" \
-  "$ROOT/harpoon/Sources/RuntimeConfig.swift" "$ROOT/harpoon/GuestAssetFixtureMain.swift" \
+  "$ROOT/harpoon/Sources/RuntimeConfig.swift" "$ROOT/harpoon/Sources/ProcessScan.swift" "$ROOT/harpoon/Sources/RuntimeOwnership.swift" "$ROOT/harpoon/GuestAssetFixtureMain.swift" \
   -framework Virtualization -o "$BIN" -module-cache-path "$TMP/module-cache"
 
 make_fixture() {

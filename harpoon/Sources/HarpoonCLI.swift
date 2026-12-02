@@ -97,7 +97,7 @@ func printUsageFull() {
       harpoon diagnostics subscribe --count 10 --interval 1
       harpoon logs --lines 100
     notes:
-      harpoon start  - background managed runtime (log: ~/Library/Application Support/Harpoon/harpoon.log, socket: /tmp/harpoon-docker.sock, lock: /tmp/harpoon.lock)
+      harpoon start  - background managed runtime (log: ~/Library/Application Support/Harpoon/harpoon.log, socket: /tmp/harpoon-docker.sock, lock: ~/Library/Application Support/Harpoon/run/harpoon.lock)
       harpoon run    - foreground runtime (logs to terminal, Ctrl-C to stop)
       bare 'harpoon --cpus ...' -> alias for 'harpoon run --cpus ...' (preserves Phase 1)
     """

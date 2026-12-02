@@ -6,13 +6,12 @@ extension BridgeSet {
 
 func startBalloonControl() {
     guard let balloon = balloonDevice else { return }
-    if FileManager.default.fileExists(atPath: config.balloonControlPath) {
-        if isSocketLive(config.balloonControlPath) {
-            log("HARPOON_ALREADY_RUNNING balloonControl \(config.balloonControlPath) in use")
-            return
-        }
-        log("HARPOON_STALE_CLEANUP removing stale \(config.balloonControlPath)")
-        try? FileManager.default.removeItem(atPath: config.balloonControlPath)
+    switch SocketRemoval.removeStale(path: config.balloonControlPath, ownership: activeOwnership) {
+    case .absent: break
+    case .removed: log("HARPOON_STALE_CLEANUP removed stale \(config.balloonControlPath) (ownership proven)")
+    case .refused(let why):
+        log("HARPOON_SOCKET_STALE_REFUSED path=\(config.balloonControlPath) reason=\(why)")
+        return
     }
     let cfd = socket(AF_UNIX, SOCK_STREAM, 0)
     balloonControlFd = cfd

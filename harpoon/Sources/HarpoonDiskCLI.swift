@@ -218,20 +218,14 @@ func growBackingFile(_ backing: String, to requested: UInt64) -> Int32 {
     cliPrint("Resizing \(backing)")
     cliPrint("  \(RuntimeConfig.formatBytes(curLogical)) -> \(RuntimeConfig.formatBytes(requested))")
     cliPrint("  host allocation before: \(RuntimeConfig.formatBytes(curPhysical))")
-    // Grow sparse file — atomic: truncate, old FS remains valid until guest expands
-    if let fh = FileHandle(forWritingAtPath: backing) {
-        do { try fh.truncate(atOffset: requested) } catch {
-            cliError("truncate failed: \(error)")
-            return 1
-        }
-        try? fh.close()
-    } else {
-        let t = Process(); t.executableURL = URL(fileURLWithPath: "/usr/bin/truncate"); t.arguments = ["-s", "\(requested)", backing]
-        try? t.run(); t.waitUntilExit()
-        if t.terminationStatus != 0 {
-            cliError("truncate via /usr/bin/truncate failed")
-            return 1
-        }
+    // Grown through ONE descriptor of the planned inode, held under an exclusive non-blocking lock for the change only (DiskMutation):
+    // refused while a VM or any other process has the disk, and it never follows the pathname to a different file. The lock is gone
+    // before this returns, so a VM can start afterwards. Grow-only: the old filesystem stays valid until the guest expands it.
+    switch DiskMutation.growExisting(path: backing, to: requested, expecting: ProcessScan.Identity(dev: UInt32(bitPattern: devBefore), ino: UInt64(inoBefore))) {
+    case .success: break
+    case .failure(let why):
+        cliError("refused: \(why.message)")
+        return 1
     }
     // Verify
     let (newLogical, newPhysical) = RuntimeConfig.backingFileInfo(at: backing)

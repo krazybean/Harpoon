@@ -55,12 +55,15 @@ enum HarpoonPaths {
     static var logFile: URL { appSupportDir.appendingPathComponent("harpoon.log") }
     static var logFilePrev: URL { appSupportDir.appendingPathComponent("harpoon.log.1") }
     static var configFile: URL { appSupportDir.appendingPathComponent("config.json") }
-    // Every name below lives in HarpoonRoots.runDir: /tmp in production, the test root under HARPOON_TEST_TMPDIR.
-    static var lockPath: String { HarpoonRoots.runDir + "/harpoon.lock" }
+    // The two locks live in HarpoonRoots.lockDir (persistent in production, the test root under HARPOON_TEST_TMPDIR); every other name
+    // below lives in HarpoonRoots.runDir: /tmp in production, the test root under HARPOON_TEST_TMPDIR.
+    static var lockPath: String { HarpoonRoots.lockDir + "/harpoon.lock" }
+    /// The pre-UC-001 lock. Production only. Taken by a new engine only if it exists, never created (it carries no safety of its own).
+    static var legacyLockPath: String? { HarpoonRoots.testRoot == nil ? "/tmp/harpoon.lock" : nil }
     static var dockerSocketPath: String { HarpoonRoots.runDir + "/harpoon-docker.sock" }
     static var controlSocketPath: String { HarpoonRoots.runDir + "/harpoon-control" }
     static var mgmtSocketPath: String { HarpoonRoots.runDir + "/harpoon-mgmt.sock" }
-    static var lifecycleLockPath: String { HarpoonRoots.runDir + "/harpoon-lifecycle.lock" }
+    static var lifecycleLockPath: String { HarpoonRoots.lockDir + "/harpoon-lifecycle.lock" }
     static var stopFilePath: String { HarpoonRoots.runDir + "/harpoon-stop" }
 }
 
@@ -68,7 +71,8 @@ final class LifecycleControlLock {
     private let fd: Int32
 
     init?() {
-        let opened = open(HarpoonPaths.lifecycleLockPath, O_CREAT | O_RDWR, 0o600)
+        guard PrivateDirectory.ensure(HarpoonRoots.lockDir) == nil else { return nil }
+        let opened = open(HarpoonPaths.lifecycleLockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard opened >= 0, flock(opened, LOCK_EX | LOCK_NB) == 0 else {
             if opened >= 0 { close(opened) }
             return nil
@@ -235,21 +239,17 @@ func isHarpoonProcess(pid: Int32) -> Bool {
     }
 }
 
+/// True while an engine holds the namespace lock, or an older engine holds the legacy lock. A missing file is "not held". This is a
+/// cheap probe for status and for `start`; it is NOT the ownership test (that is EngineOwnership plus the process scan).
 func isLockHeld() -> Bool {
-    let fd = open(HarpoonPaths.lockPath, O_RDWR, 0o600)
-    if fd < 0 {
-        // no lock file -> not held
-        return false
+    func held(_ path: String) -> Bool {
+        let fd = open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+        if fd < 0 { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { flock(fd, LOCK_UN); return false }
+        return errno == EWOULDBLOCK
     }
-    defer { close(fd) }
-    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-        // we acquired -> not held; unlock
-        flock(fd, LOCK_UN)
-        return false
-    } else {
-        if errno == EWOULDBLOCK { return true }
-        return false
-    }
+    return held(HarpoonPaths.lockPath) || (HarpoonPaths.legacyLockPath.map(held) ?? false)
 }
 
 func dockerSocketReady() -> Bool { dockerSocketProbe(path: HarpoonPaths.dockerSocketPath).answered }

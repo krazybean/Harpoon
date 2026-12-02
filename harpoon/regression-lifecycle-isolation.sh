@@ -17,6 +17,7 @@ PROD_SUPPORT="$HOME/Library/Application Support/Harpoon"
 fingerprint() {
   for f in /tmp/harpoon.lock /tmp/harpoon-lifecycle.lock /tmp/harpoon-docker.sock /tmp/harpoon-control \
            /tmp/harpoon-mgmt.sock /tmp/harpoon-stop \
+           "$PROD_SUPPORT/run/harpoon.lock" "$PROD_SUPPORT/run/harpoon-lifecycle.lock" \
            "$PROD_SUPPORT/runtime.pid" "$PROD_SUPPORT/runtime.json" "$PROD_SUPPORT/config.json"; do
     if [ -e "$f" ]; then echo "$f $(stat -f '%i %m %z %Sp' "$f")"; else echo "$f absent"; fi
   done

@@ -52,6 +52,13 @@ bash tools/guest-builder/regression-guest-stale-runtime.sh
 say "Run engine ownership regression (private namespaces, no VM)"
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-engine-ownership.sh
 
+say "Run runtime ownership regression (real sources, mutation-checked; no VM, no production path)"
+sh harpoon/regression-runtime-ownership.sh
+
+say "Run engine-level ownership checks (private namespaces, no VM; production-disk checks only on a disposable CI home)"
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then export HARPOON_DISPOSABLE_HOME=1; fi
+HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-ownership-engine.sh
+
 say "Run config precedence regression (private namespace, no VM)"
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-config-precedence.sh
 

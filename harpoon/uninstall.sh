@@ -8,6 +8,15 @@ if harpoon status 2>&1 | grep -q "running" 2>/dev/null; then
   echo "[uninstall] Harpoon is running. Run 'harpoon stop' first." >&2
   exit 1
 fi
+# `harpoon status` can be wrong about a live engine whose runtime files are gone, and --purge deletes the persistent disk. Anything holding
+# the disk image or a lock open stops the uninstall (a snapshot; it cannot see other users' processes).
+SUPPORT_DIR="$HOME/Library/Application Support/Harpoon"
+for f in "$SUPPORT_DIR/data/harpoon-root.img" "$SUPPORT_DIR/run/harpoon.lock" /tmp/harpoon.lock; do
+  if [ -e "$f" ] && /usr/sbin/lsof -t -- "$f" >/dev/null 2>&1; then
+    echo "[uninstall] Harpoon appears to be running ($f is in use). Stop it and confirm its virtualization helper has exited first." >&2
+    exit 1
+  fi
+done
 if [ ! -w "$PREFIX/bin" ] && [ -f "$PREFIX/bin/harpoon" ]; then SUDO="sudo"; else SUDO=""; fi
 if [ -f "$PREFIX/bin/harpoon" ]; then
   $SUDO rm -f "$PREFIX/bin/harpoon"
