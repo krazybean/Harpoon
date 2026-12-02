@@ -1,4 +1,4 @@
-use crate::runtime_state::{next_step, unreachable_message, Facts, Step};
+use crate::runtime_state::{next_step, timeout_step, unreachable_message, Facts, Step};
 use serde_json::json;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
@@ -96,6 +96,11 @@ pub fn start(app: AppHandle) -> Result<(), String> {
         loop {
             if worker_stop.load(std::sync::atomic::Ordering::Relaxed) { return; }
             if started.elapsed() >= TIMEOUT {
+                // One last look, with the process scan: an engine that is still alive is reported as such, not as a timed-out start.
+                if let Ok(last) = crate::refresh_status_verified().or_else(|_| crate::refresh_status()) {
+                    emit_status(&app, &last);
+                    if timeout_step(&facts(&last)) == Step::Unreachable { emit_unreachable(&app, &last); return; }
+                }
                 emit_complete(&app, false, Some("Harpoon startup timed out.".into()));
                 return;
             }

@@ -20,7 +20,7 @@ export interface LifecycleStatus {
   processAgeSeconds?: number;
 }
 
-export interface ReconcileContext { binaryPath: boolean; statusError: boolean }
+export interface ReconcileContext { binaryPath: boolean; statusError: boolean; holdUnreachable?: boolean }
 
 const TRANSIENT: BootstrapPhase[] = ["discovering", "launching", "starting", "vm_booting", "docker_starting"];
 
@@ -34,6 +34,9 @@ export function reconcilePhase(phase: BootstrapPhase, status: LifecycleStatus | 
     if (phase === "failed") return ctx.statusError || status.failure ? null : "ready";
     return phase === "ready" ? null : "ready";
   }
+  // Evidence that a plain poll cannot contradict: a process scan found an engine the runtime files do not mention, or its age is unknown
+  // (so it was never called degraded). A plain status still says stopped/starting; only a verified check, or Docker answering, ends this.
+  if (phase === "unreachable" && ctx.holdUnreachable && (s === "stopped" || s === "stale" || s === "starting" || s === "booting")) return null;
   // a start made elsewhere is followed through its stages; "ready" and "failed" are only changed by the cases above and below
   const following = phase === "stopped" || phase === "starting" || phase === "vm_booting" || phase === "docker_starting" || phase === "unreachable";
   if (s === "running") return following ? "docker_starting" : null;   // running, Docker still coming up
@@ -62,7 +65,8 @@ export function stoppedPanelVisible(phase: BootstrapPhase, status: LifecycleStat
 }
 
 /** Start is offered only when nothing is running, in transition, unreachable, or being expanded. */
-export function startAvailable(status: LifecycleStatus | null | undefined): boolean {
+export function startAvailable(status: LifecycleStatus | null | undefined, phase?: BootstrapPhase): boolean {
+  if (phase === "unreachable") return false;
   if (!status) return true;
   return !["running", "starting", "booting", "stopping"].includes(status.state) && !isUnreachable(status) && !status.diskExpansion?.active;
 }
@@ -102,7 +106,8 @@ export function unreachableNotice(status: LifecycleStatus): { title: string; sum
 
 /** What the Deployments views believe. A live engine that cannot be reached is "not ready", never "stopped": stopped would say the
  *  workloads are gone, which nothing here shows. */
-export function runtimeForDeployments(status: LifecycleStatus | null | undefined): "connected" | "stopped" | "docker-not-ready" {
+export function runtimeForDeployments(status: LifecycleStatus | null | undefined, phase?: BootstrapPhase): "connected" | "stopped" | "docker-not-ready" {
+  if (phase === "unreachable" && status?.state !== "running") return "docker-not-ready";
   if (!status) return "stopped";
   if (status.state === "running") return status.dockerReady ? "connected" : "docker-not-ready";
   if (status.state === "starting" || status.state === "booting" || status.state === "stopping" || isUnreachable(status)) return "docker-not-ready";
@@ -111,7 +116,7 @@ export function runtimeForDeployments(status: LifecycleStatus | null | undefined
 
 /** The label for the engine menu, and whether it treats the engine as present (so Start is disabled): an unreachable engine is present. */
 export function engineMenuState(status: LifecycleStatus | null | undefined, fallback: string): { label: string; present: boolean } {
-  if (isUnreachable(status)) return { label: "unreachable", present: true };
+  if (isUnreachable(status) || fallback === "unreachable") return { label: "unreachable", present: true };
   const label = status?.state ?? fallback;
   return { label, present: ["running", "starting", "booting", "stopping"].includes(label) };
 }
@@ -119,6 +124,17 @@ export function engineMenuState(status: LifecycleStatus | null | undefined, fall
 // --- startup that cannot hang, and degraded management ------------------------------------------------------------------------------
 
 /** How long a running, Docker-ready runtime may sit behind the startup overlay before the overlay gives way. */
+/** Whether an unreachable phase must survive plain polling (see reconcilePhase). */
+export function holdsUnreachable(status: LifecycleStatus | null | undefined): boolean {
+  const r = status?.reasons ?? [];
+  return r.includes("engine-found-without-metadata") || r.includes("process-age-unknown");
+}
+
+/** A startup wait that ran out of time: an engine that is still alive is unreachable, not a failed start. */
+export function timeoutPhase(last: LifecycleStatus | null | undefined): "unreachable" | "failed" {
+  return last?.live === true ? "unreachable" : "failed";
+}
+
 export const OVERLAY_GRACE_MS = 10_000;
 /** Management channel down this long (while Docker is ready) before a warning is shown; a booting guest answers Docker first. */
 export const MGMT_WARNING_AFTER_MS = 20_000;

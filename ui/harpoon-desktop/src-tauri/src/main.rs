@@ -342,6 +342,9 @@ fn get_status() -> Result<HarpoonStatus, String> { status_from(&["status", "--js
 /// poll loop. It can find an engine whose runtime files are gone, which the plain status cannot.
 pub(crate) fn refresh_status_verified() -> Result<HarpoonStatus, String> { status_from(&["status", "--json", "--verify"]) }
 
+#[tauri::command(async)]
+fn get_status_verified() -> Result<HarpoonStatus, String> { refresh_status_verified() }
+
 fn status_from(args: &[&str]) -> Result<HarpoonStatus, String> {
     let (stdout, stderr, code) = run_harpoon(args)?;
     if code != 0 && stdout.trim().is_empty() {
@@ -1498,7 +1501,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_status, start_harpoon, stop_harpoon, restart_harpoon,
+            get_status, get_status_verified, start_harpoon, stop_harpoon, restart_harpoon,
             get_doctor, get_log_path, get_recent_logs, get_config, set_memory, set_cpus, get_docker_info,
             get_harpoon_binary_path, get_disk_capacity, expand_disk_confirmed, reclaim_disk_confirmed, get_docker_cli_path, get_docker_compose_info, get_creds_helper_status, ensure_harpoon_context, get_disk_status, resize_disk,
             list_containers, compose_import::pick_compose_folder, compose_import::preview_compose_project, compose_import::launch_compose_project, run_sample_container, start_container, stop_container, restart_container, remove_container, logs_container, inspect_container,

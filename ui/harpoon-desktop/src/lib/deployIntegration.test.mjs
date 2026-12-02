@@ -61,7 +61,7 @@ test("the Deployments runtime comes from Harpoon's real status unless a simulati
   const app = read("../App.tsx");
   // The mapping moved out of an inline expression into one pure function (UC-002), so it can be tested as behaviour and so a live engine
   // that cannot be reached is never reported to the Deployments views as "stopped". What the inline expression said is kept, case by case.
-  assert.match(app, /realRuntime: RuntimeState = runtimeForDeployments\(status\);/);
+  assert.match(app, /realRuntime: RuntimeState = runtimeForDeployments\(status, bootstrapPhase\);/);
   assert.equal(runtimeForDeployments({ state: "running", dockerReady: true }), "connected");
   assert.equal(runtimeForDeployments({ state: "running", dockerReady: false }), "docker-not-ready");
   assert.equal(runtimeForDeployments({ state: "starting" }), "docker-not-ready");

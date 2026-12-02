@@ -48,6 +48,12 @@ pub fn next_step(f: &Facts) -> Step {
     }
 }
 
+/// What a bootstrap that has used up its time does. An engine that is still alive was never going to become ready in this window (its age
+/// may be unknown, so it was never called degraded): that is unreachable, not "startup timed out", and never a reason to start another.
+pub fn timeout_step(f: &Facts) -> Step {
+    if f.live == Some(true) { Step::Unreachable } else { Step::Failed }
+}
+
 /// A disk expansion stops and starts the VM itself; starting it here would fight it for the lifecycle lock.
 fn start_or_wait(f: &Facts) -> Step {
     if f.expansion_active { Step::Wait } else { Step::Start }
@@ -147,6 +153,16 @@ mod tests {
         assert_eq!(next_step(&f("stale", None)), Step::Wait);
         assert_eq!(next_step(&f("degraded", Some(false))), Step::Wait);
         assert_eq!(next_step(&f("degraded", Some(true))), Step::Unreachable, "a live engine is still reported");
+    }
+
+    #[test]
+    fn a_bootstrap_that_runs_out_of_time_with_a_live_engine_reports_it_unreachable() {
+        let f = |state: &'static str, live| Facts { state, docker_ready: Some(false), live, expansion_active: false };
+        // age unknown: the classifier says "starting" forever; the deadline is what ends the wait
+        assert_eq!(timeout_step(&f("starting", Some(true))), Step::Unreachable);
+        assert_eq!(timeout_step(&f("booting", Some(true))), Step::Unreachable);
+        assert_eq!(timeout_step(&f("starting", Some(false))), Step::Failed);
+        assert_eq!(timeout_step(&f("starting", None)), Step::Failed);
     }
 
     #[test]

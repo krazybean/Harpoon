@@ -69,6 +69,7 @@ rust_mutation() { mkdir -p "$tmp/rm-$1"; mutate "$RS" "$tmp/rm-$1/runtime_state.
 rust_mutation live-stopped   'if live { Step::Unreachable } else { start_or_wait(f) }' 'start_or_wait(f)'
 rust_mutation degraded-start 'if f.live == Some(false) { start_or_wait(f) } else { Step::Unreachable }' 'start_or_wait(f)'
 rust_mutation ready          'if f.docker_ready == Some(true) { Step::Ready } else { Step::Wait }' 'Step::Ready'
+rust_mutation timeout       'if f.live == Some(true) { Step::Unreachable } else { Step::Failed }' 'Step::Failed'
 rust_mutation expansion      'if f.expansion_active { Step::Wait } else { Step::Start }' 'Step::Start'
 
 # ---- 3. TypeScript -------------------------------------------------------------------------------------------------------------------
@@ -89,7 +90,11 @@ ts_mutation unreachable    'return status?.state === "degraded" && status.live !
 ts_mutation phase          'if (isUnreachable(status)) return phase === "unreachable" ? null : "unreachable";' 'if (false) return phase === "unreachable" ? null : "unreachable";'
 ts_mutation no-start       '&& !isUnreachable(status) && !status.diskExpansion?.active;' '&& !status.diskExpansion?.active;'
 ts_mutation not-stopped    'status.state === "stopping" || isUnreachable(status)) return "docker-not-ready";' 'status.state === "stopping") return "docker-not-ready";'
+ts_mutation hold           'if (phase === "unreachable" && ctx.holdUnreachable && ' 'if (false && '
+ts_mutation timeout        'return last?.live === true ? "unreachable" : "failed";' 'return "failed";'
+ts_mutation start-phase    'if (phase === "unreachable") return false;
+  if (!status) return true;' 'if (!status) return true;'
 ts_mutation panel          'if (isUnreachable(status)) return false;
   return !status?.diskExpansion?.active;' 'return !status?.diskExpansion?.active;'
 
-echo "runtime classification: ALL PASSED (guard self-test, three layers, 17 mutation checks)"
+echo "runtime classification: ALL PASSED (guard self-test, three layers, 21 mutation checks)"

@@ -107,7 +107,9 @@ engine into a stopped one. A `stopped` answer with `ownership-unverifiable` rest
 engine that cannot be reached completes the bootstrap as *unreachable* (not as a failed start, and not as a timeout), names the missing
 endpoints and the engine's PID and age, says the applications may still be serving, and offers **Open Diagnostics** and **Check again**. It
 never offers Start, never starts another engine, and never stops, restarts or repairs the one it found. Start stays unavailable until the
-status says nothing is alive. The Deployments views are told "not ready", never "stopped". The header badge reads DEGRADED. If the same
+status says nothing is alive: a plain poll (which only reads the runtime files) cannot clear an unreachable result that a process scan found, or
+that a startup deadline reached with the engine still alive (its age unknown); only Docker answering, a recorded failure, or **Check again** (which
+looks at the processes) can. A startup wait that runs out of time with an engine alive reports it unreachable, not "startup timed out". The Deployments views are told "not ready", never "stopped". The header badge reads DEGRADED. If the same
 engine regains Docker, the next status moves the window to ready by itself.
 
 **`harpoon doctor`.** Always verified. A live engine that cannot be reached produces a prominent `FAIL  RUNTIME UNREACHABLE` line and one FAIL per
@@ -140,5 +142,5 @@ containers with restart policy `no` need starting. See [runtime ownership](runti
 
 | Script | What it proves |
 |---|---|
-| `harpoon/regression-runtime-classification.sh` | The Swift classifier, the desktop's Rust decision module and the UI's TypeScript logic, each with its tests and then mutation checks (17) showing each rule is necessary. |
+| `harpoon/regression-runtime-classification.sh` | The Swift classifier, the desktop's Rust decision module and the UI's TypeScript logic, each with its tests and then mutation checks (21) showing each rule is necessary. |
 | `harpoon/regression-runtime-state.sh` | End to end through the built binary, in private namespaces with a stand-in engine: stopped, starting, startup that outlives the grace, **the original UC-001 incident** (degraded, live, three endpoints named, `start` refuses and spawns nothing, doctor exits 1), recovery, a missing management socket, a missing Docker socket, a missing lock, stale metadata, stopping, an engine whose runtime files are gone, and the cost of a polled and a verified status. |

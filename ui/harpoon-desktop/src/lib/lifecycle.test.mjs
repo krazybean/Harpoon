@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reconcilePhase, startAvailable, stoppedPanelVisible, isUnreachable, unreachableNotice, runtimeForDeployments, engineMenuState, describeUptime } from "./lifecycle.ts";
+import { reconcilePhase, startAvailable, stoppedPanelVisible, isUnreachable, unreachableNotice, runtimeForDeployments, engineMenuState, describeUptime, holdsUnreachable, timeoutPhase } from "./lifecycle.ts";
 import { expansionActive, expansionPanel } from "./diskCapacity.ts";
 
 const ctx = { binaryPath: true, statusError: false };
@@ -189,4 +189,42 @@ test("the notice says what the evidence supports and offers nothing that acts", 
 
 test("uptime reads as a person would say it", () => {
   assert.equal(describeUptime(5), "5s"); assert.equal(describeUptime(200), "3m 20s"); assert.equal(describeUptime(7380), "2h 3m"); assert.equal(describeUptime(17 * 86_400 + 3600), "17d 1h");
+});
+
+// --- a verified scan finds an engine the runtime files do not mention; a plain poll must not undo it ---------------------------------
+
+const found = { state: "degraded", live: true, reasons: ["engine-found-without-metadata"], missingEndpoints: ["docker", "management", "control"] };
+const polledStopped = { state: "stopped", live: false, reasons: [] };   // what the cheap poll says: the files are gone
+
+test("a plain poll cannot clear an unreachable phase that a process scan established, nor re-enable Start", () => {
+  assert.equal(holdsUnreachable(found), true);
+  for (const s of [polledStopped, { state: "stale", live: false }, { state: "starting", live: true }, { state: "booting", live: true }]) {
+    assert.equal(reconcilePhase("unreachable", s, { ...ctx, holdUnreachable: holdsUnreachable(found) }), null, s.state);
+  }
+  // every surface that offers Start, or says "stopped", is told otherwise while the phase is held
+  assert.equal(startAvailable(polledStopped, "unreachable"), false);
+  assert.equal(stoppedPanelVisible("unreachable", polledStopped), false);
+  assert.equal(runtimeForDeployments(polledStopped, "unreachable"), "docker-not-ready");
+  assert.deepEqual(engineMenuState(polledStopped, "unreachable"), { label: "unreachable", present: true });
+  // the same plain status with no held evidence behaves as before (an engine that really went away is stopped, and may be started)
+  assert.equal(reconcilePhase("unreachable", polledStopped, ctx), "stopped");
+  assert.equal(startAvailable(polledStopped), true);
+});
+
+test("a held unreachable phase ends only when Docker answers, or the runtime reports a failure", () => {
+  const hold = { ...ctx, holdUnreachable: true };
+  assert.equal(reconcilePhase("unreachable", { state: "running", dockerReady: true }, hold), "ready");
+  assert.equal(reconcilePhase("unreachable", { state: "running", dockerReady: false }, hold), "docker_starting");
+  assert.equal(reconcilePhase("unreachable", { state: "failed" }, hold), "failed");
+});
+
+test("a bootstrap that runs out of time against a live engine is unreachable (age unknown never reads as a normal startup)", () => {
+  const ageUnknown = { state: "starting", live: true, reasons: ["process-age-unknown", "startup-in-progress"], missingEndpoints: ["docker", "management", "control"] };
+  assert.equal(timeoutPhase(ageUnknown), "unreachable");
+  assert.equal(holdsUnreachable(ageUnknown), true, "and the phase it ends in is not undone by the next poll, which still says starting");
+  assert.equal(reconcilePhase("unreachable", ageUnknown, { ...ctx, holdUnreachable: true }), null);
+  assert.equal(timeoutPhase({ state: "starting", live: false }), "failed");
+  assert.equal(timeoutPhase({ state: "starting" }), "failed");
+  assert.equal(timeoutPhase(null), "failed");
+  assert.equal(startAvailable(ageUnknown, "unreachable"), false);
 });
