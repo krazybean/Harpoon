@@ -42,7 +42,7 @@ func startBalloonControl() {
                 self.log("HARPOON_BALLOON_CONTROL_ACCEPT_FAILED \(String(cString:strerror(errno)))")
                 break
             }
-            self.log("HARPOON_BALLOON_CONTROL_ACCEPT fd=\(cfd2)")
+            self.logTrace("HARPOON_BALLOON_CONTROL_ACCEPT fd=\(cfd2)")
             let fl = fcntl(cfd2, F_GETFL, 0)
             _ = fcntl(cfd2, F_SETFL, fl | O_NONBLOCK)
             self.balloonBuffers[cfd2] = Data()
@@ -53,7 +53,7 @@ func startBalloonControl() {
                 var buf = [UInt8](repeating: 0, count: 8192)
                 let n = read(cfd2, &buf, buf.count)
                 if n > 0 {
-                    self.log("HARPOON_BALLOON_CONTROL_READ fd=\(cfd2) bytes=\(n)")
+                    self.logTrace("HARPOON_BALLOON_CONTROL_READ fd=\(cfd2) bytes=\(n)")
                     var data = self.balloonBuffers[cfd2] ?? Data()
                     data.append(contentsOf: buf[0..<n])
                     self.balloonBuffers[cfd2] = data
@@ -67,7 +67,7 @@ func startBalloonControl() {
                     }
                     self.balloonBuffers[cfd2] = data
                 } else if n == 0 {
-                    self.log("HARPOON_BALLOON_CONTROL_EOF fd=\(cfd2)")
+                    self.logTrace("HARPOON_BALLOON_CONTROL_EOF fd=\(cfd2)")
                     if let data = self.balloonBuffers[cfd2], !data.isEmpty {
                         let line = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                         if !line.isEmpty { self.handleBalloonLine(line, balloon: balloon) }
@@ -88,7 +88,7 @@ func startBalloonControl() {
 }
 
 func handleBalloonLine(_ line: String, balloon: VZVirtioTraditionalMemoryBalloonDevice) {
-    log("HARPOON_BALLOON_CONTROL_LINE \(line)")
+    logTrace("HARPOON_BALLOON_CONTROL_LINE \(line)")
     var token = line.lowercased()
     if token.hasPrefix("balloon") { token = String(token.dropFirst(7)).trimmingCharacters(in: .whitespaces) }
     else if token.hasPrefix("target") { token = String(token.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
@@ -98,7 +98,7 @@ func handleBalloonLine(_ line: String, balloon: VZVirtioTraditionalMemoryBalloon
         if v < 8192 { requested = v * 1024 * 1024 } else { requested = v }
     }
     if let req = requested {
-        log("HARPOON_BALLOON_TARGET_REQUEST \(req)")
+        logTrace("HARPOON_BALLOON_TARGET_REQUEST \(req)")
         let configuredBytes = config.memorySizeBytes
         let floorBytes: UInt64 = 512 * 1024 * 1024
         var rejectReason: String? = nil

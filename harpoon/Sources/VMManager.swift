@@ -107,10 +107,7 @@ final class VMManager: NSObject, VZVirtualMachineDelegate {
         unexpectedStopHandler?(virtualMachine, nil)
     }
 
-    func log(_ m: String) {
-        let ts = ISO8601DateFormatter().string(from: Date())
-        fputs("[\(ts)] \(m)\n", stderr)
-    }
+    func log(_ m: String) { EngineLog.shared.write(m) }
 
     func buildVM() throws -> VZVirtualMachine {
         let cfg = VZVirtualMachineConfiguration()
@@ -208,6 +205,7 @@ final class VMManager: NSObject, VZVirtualMachineDelegate {
         if s.mgmtReady && !mgmtReady {
             mgmtReady = true
             log("HARPOON_MGMT_READY observed")
+            EngineLog.shared.mark("HARPOON_MGMT_READY")
         }
         if let r = s.dockerFailedReason, bootFailedReason == nil {
             bootFailedReason = r

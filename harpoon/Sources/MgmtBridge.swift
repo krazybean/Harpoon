@@ -58,7 +58,7 @@ func startMgmtBridge() -> Bool {
                 break
             }
             let bid = nextId; nextId += 1
-            self.log("HARPOON_MGMT_ACCEPT \(bid) fd=\(cfd)")
+            self.logTrace("HARPOON_MGMT_ACCEPT \(bid) fd=\(cfd)")
             guard self.mgmtSlots.acquire() else {
                 self.log("HARPOON_MGMT_BUSY \(bid) \(self.mgmtSlots.live) connections already open (limit \(self.mgmtSlots.limits.maxPairs)); closing")
                 close(cfd); continue
@@ -80,7 +80,7 @@ func startMgmtBridge() -> Bool {
                     close(cfd); self.mgmtSlots.release()
                 case .success(let conn):
                     vsockHealth.succeeded()
-                    self.log("HARPOON_MGMT_VSOCK_CONNECTED \(bid) vsockFd=\(conn.fileDescriptor) clientFd=\(cfd)")
+                    self.logTrace("HARPOON_MGMT_VSOCK_CONNECTED \(bid) vsockFd=\(conn.fileDescriptor) clientFd=\(cfd)")
                     // vsock <-> unix pipe; BridgePair owns both descriptors until both sources are cancelled
                     BridgePair(id: bid, tag: "HARPOON_MGMT", clientFd: cfd, peerFd: conn.fileDescriptor, slots: self.mgmtSlots, log: self.log, closePeer: { conn.close() }).start()
                 }
@@ -104,7 +104,7 @@ func translateFirstRequestIfNeeded(clientFd: Int32, vsockFd: Int32, bid: Int) ->
         temporaryFlags = originalFlags & ~O_NONBLOCK
         _ = fcntl(clientFd, F_SETFL, temporaryFlags)
     }
-    log("HARPOON_TRANSLATION_CLIENT_FLAGS original=\(originalFlags) temporary=\(temporaryFlags)")
+    logTrace("HARPOON_TRANSLATION_CLIENT_FLAGS original=\(originalFlags) temporary=\(temporaryFlags)")
     // set 2s recv timeout for initial HTTP read to avoid blocking forever on non-HTTP or idle
     var tv = timeval(tv_sec: 2, tv_usec: 0)
     setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -133,7 +133,7 @@ func translateFirstRequestIfNeeded(clientFd: Int32, vsockFd: Int32, bid: Int) ->
                 }
                 let lines = headerStr.components(separatedBy: "\r\n")
                 guard let requestLine = lines.first else { break }
-                log("HARPOON_TRANSLATION_REQUEST \(requestLine)")
+                logTrace("HARPOON_TRANSLATION_REQUEST \(requestLine)")
                 let isCreate = requestLine.contains("containers/create") && requestLine.hasPrefix("POST")
                 var contentLength: Int? = nil
                 var isChunked = false
@@ -212,9 +212,9 @@ func translateFirstRequestIfNeeded(clientFd: Int32, vsockFd: Int32, bid: Int) ->
                         outData = buffer
                     }
                     if willTranslate {
-                        log("HARPOON_TRANSLATION_APPLIED \(bid)")
+                        logTrace("HARPOON_TRANSLATION_APPLIED \(bid)")
                     } else {
-                        log("HARPOON_TRANSLATION_NO_CHANGE \(bid)")
+                        logTrace("HARPOON_TRANSLATION_NO_CHANGE \(bid)")
                     }
                     // write transformed or original request to vsock
                     var off = 0

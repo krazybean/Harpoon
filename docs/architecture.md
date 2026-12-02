@@ -151,7 +151,7 @@ Harpoon M7 adds background lifecycle without turning the VM into a daemon framew
 - `harpoon stop/status/logs/restart/version` manage the runtime process
 - Single instance via the namespace lock `~/Library/Application Support/Harpoon/run/harpoon.lock` (flock; see [runtime ownership](runtime-ownership.md)), socket ownership via `ownsDockerSocket` and that lock, status from live lock/socket/proc, not just pid file
 - PID safety via `proc_pidpath`, stale recovery, no blind kill
-- Log rotation `harpoon.log` → `harpoon.log.1` on start
+- Log rotation: `harpoon.log` → `harpoon.log.1` → … on start, and by size while the engine runs (see [runtime logging](runtime-logging.md))
 
 See [Lifecycle](lifecycle.md) for process model, file layout, and failure semantics.
 

@@ -10,8 +10,7 @@ enum GuestSyncOutcome {
 }
 
 func syncGuestFilesystem() -> GuestSyncOutcome {
-    if let log = try? String(contentsOf: HarpoonPaths.logFile, encoding: .utf8),
-       log.contains("SHUTDOWN_INITIATED") { return .alreadyStopping }
+    if engineStated(["SHUTDOWN_INITIATED"], engineAlive: engineAliveNow()) { return .alreadyStopping }
     guard isMgmtServiceReachable() else { return .unavailable("guest management service unavailable") }
     let result = mgmtExec(argv: ["sync"])
     return result == 0 ? .completed : .failed(result)
@@ -255,7 +254,7 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
                 let status = proc.terminationStatus
                 cliError("Harpoon runtime failed to start (exit \(status))")
                 // dump log tail
-                if let log = try? String(contentsOf: HarpoonPaths.logFile, encoding: .utf8) {
+                if let log = BoundedLog.tail(path: HarpoonPaths.logFile.path, maxBytes: 8 * 1024) {
                     let tail = String(log.suffix(4000))
                     cliError("--- harpoon.log tail ---")
                     cliError(tail)
@@ -269,7 +268,8 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
             }
         }
         // check log for HARPOON_RUNNING
-        if let log = try? String(contentsOf: HarpoonPaths.logFile, encoding: .utf8) {
+        // The start wait looks at what this start wrote (the log was just emptied): its first and last 256 KiB, never the whole file.
+        if let log = BoundedLog.window(path: HarpoonPaths.logFile.path) {
             lastLogCheck = log
             if log.contains("HARPOON_RUNNING") && FileManager.default.fileExists(atPath: HarpoonPaths.dockerSocketPath) {
                 // verify perms 0600
@@ -320,7 +320,7 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
         return 0
     } else {
         cliError("Harpoon start timed out after \(Int(timeout))s waiting for HARPOON_RUNNING")
-        if let log = try? String(contentsOf: HarpoonPaths.logFile, encoding: .utf8) {
+        if let log = BoundedLog.tail(path: HarpoonPaths.logFile.path, maxBytes: 16 * 1024) {
             let tail = String(log.suffix(6000))
             cliError("--- harpoon.log tail ---")
             cliError(tail)

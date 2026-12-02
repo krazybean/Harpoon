@@ -75,7 +75,7 @@ func startUnixBridge() -> Bool {
                 break
             }
             let bid = nextId; nextId += 1
-            self.log("BRIDGE_ACCEPT \(bid) fd=\(cfd)")
+            self.logTrace("BRIDGE_ACCEPT \(bid) fd=\(cfd)")
             guard self.dockerSlots.acquire() else {
                 self.log("BRIDGE_BUSY \(bid) \(self.dockerSlots.live) connections already open (limit \(self.dockerSlots.limits.maxPairs)); closing")
                 close(cfd); continue
@@ -98,7 +98,7 @@ func startUnixBridge() -> Bool {
                 case .success(let conn):
                     vsockHealth.succeeded()
                     let vfd = conn.fileDescriptor
-                    self.log("BRIDGE_VSOCK_CONNECTED \(bid) vsockFd=\(vfd) clientFd=\(cfd)")
+                    self.logTrace("BRIDGE_VSOCK_CONNECTED \(bid) vsockFd=\(vfd) clientFd=\(cfd)")
                     do {
                         // M4 keep-alive streaming HTTP/1.1 parser for host-path translation.
                         // For each complete HTTP request on a keep-alive connection, parse request line + headers,
@@ -118,7 +118,7 @@ func startUnixBridge() -> Bool {
                                 guard let headerEnd = clientBuf.range(of: Data("\r\n\r\n".utf8)) else { break }
                                 guard let headerStr = String(data: clientBuf.subdata(in: 0..<headerEnd.upperBound), encoding: .utf8) else {
                                     // binary without valid UTF8 headers — treat as raw and hijack to transparent
-                                    self.log("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
+                                    self.logTrace("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
                                     hijacked = true
                                     // flush entire buffer raw
                                     _ = writeAllToVsock(clientBuf)
@@ -130,7 +130,7 @@ func startUnixBridge() -> Bool {
                                 let parts = requestLine.split(separator: " ")
                                 let method = parts.count > 0 ? String(parts[0]) : ""
                                 let path = parts.count > 1 ? String(parts[1]) : ""
-                                self.log("HARPOON_HTTP_REQUEST \(bid) \(method) \(path)")
+                                self.logTrace("HARPOON_HTTP_REQUEST \(bid) \(method) \(path)")
                                 // M5: trigger port sync on container lifecycle API
                                 if path.contains("/containers/") && (method == "POST" || method == "DELETE") {
                                     if path.contains("/start") || path.contains("/stop") || path.contains("/restart") || path.contains("/create") || path.contains("/remove") || method == "DELETE" {
@@ -171,7 +171,7 @@ func startUnixBridge() -> Bool {
                                     } else {
                                         // not yet complete chunked body
                                         if clientBuf.count > 1024*1024 { // avoid unbounded growth, fallback to raw
-                                            self.log("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
+                                            self.logTrace("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
                                             hijacked = true
                                             _ = writeAllToVsock(clientBuf)
                                             clientBuf.removeAll()
@@ -192,7 +192,7 @@ func startUnixBridge() -> Bool {
                                 let bodyData = bodyLen > 0 ? clientBuf.subdata(in: headerLen..<totalLen) : Data()
                                 // hijack detection: after parsing complete request, if upgrade, forward and switch
                                 if isUpgrade {
-                                    self.log("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
+                                    self.logTrace("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
                                     _ = writeAllToVsock(requestData)
                                     clientBuf.removeSubrange(0..<totalLen)
                                     hijacked = true
@@ -288,7 +288,7 @@ func startUnixBridge() -> Bool {
                                         let newHeaderStr = newLines.joined(separator: "\r\n")
                                         outData = Data(newHeaderStr.utf8) + translatedBody
                                         // preserve any pipelined extra already in clientBuf beyond this request? already handled via totalLen
-                                        self.log("HARPOON_TRANSLATION_APPLIED \(bid) \(path)")
+                                        self.logTrace("HARPOON_TRANSLATION_APPLIED \(bid) \(path)")
                                     }
                                 }
                                 if !writeAllToVsock(outData) { clientBuf.removeAll(); break }
@@ -305,7 +305,7 @@ func startUnixBridge() -> Bool {
                             clientBuf.append(contentsOf: chunk)
                             if clientBuf.count > 4*1024*1024 {
                                 // safety: avoid unbounded buffer, switch to transparent
-                                self.log("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
+                                self.logTrace("HARPOON_HTTP_HIJACK \(bid) switching-transparent")
                                 hijacked = true
                                 _ = writeAllToVsock(clientBuf)
                                 clientBuf.removeAll()
@@ -315,7 +315,7 @@ func startUnixBridge() -> Bool {
                             // if buffer still holds incomplete request, wait for more data (do not forward partial)
                         }
                         pair.start()
-                        self.log("BRIDGE_VSOCK_CONNECTED \(bid) proxy start streaming")
+                        self.logTrace("BRIDGE_VSOCK_CONNECTED \(bid) proxy start streaming")
                     }
                 }
             }
