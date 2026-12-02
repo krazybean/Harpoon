@@ -2,9 +2,28 @@ import Foundation
 import Virtualization
 import Darwin
 
+/// "17d 1h", "3m 20s": how long an engine has been alive, for a person.
+func describeAge(_ seconds: Double) -> String {
+    let s = Int(seconds)
+    if s >= 86_400 { return "\(s / 86_400)d \((s % 86_400) / 3600)h" }
+    if s >= 3600 { return "\(s / 3600)h \((s % 3600) / 60)m" }
+    if s >= 60 { return "\(s / 60)m \(s % 60)s" }
+    return "\(s)s"
+}
+
+/// Plain words for the endpoints that are gone, e.g. "Docker socket, management socket".
+func describeMissingEndpoints(_ names: [String]) -> String {
+    names.map { $0 == "docker" ? "Docker socket (\(HarpoonPaths.dockerSocketPath))"
+              : $0 == "management" ? "management socket (\(HarpoonPaths.mgmtSocketPath))"
+              : "control socket (\(HarpoonPaths.controlSocketPath))" }.joined(separator: ", ")
+}
+
 func handleStatus(args: [String]=[]) -> Int32 {
+    // --verify adds a process scan (tens of milliseconds): it is for doctor and one-off checks, never for a poll loop.
+    let verify = args.contains("--verify")
     if args.contains("--json") {
-        let snap = statusSnapshot()
+        let snap = statusSnapshot(verify: verify)
+        let mgmtReady = isMgmtServiceReachable()
         var json: [String: Any] = [
             "state": snap.state,
             "socketPath": HarpoonPaths.dockerSocketPath,
@@ -19,8 +38,25 @@ func handleStatus(args: [String]=[]) -> Int32 {
             "sockExists": snap.sockExists,
             "lockHeld": snap.lockHeld,
             "mgmtSocketPath": HarpoonPaths.mgmtSocketPath,
-            "mgmtReady": isMgmtServiceReachable()
+            "mgmtReady": mgmtReady,
+            // UC-002: why the state is what it is. `reasons` are stable machine-readable codes (docs/runtime-state.md); a consumer that
+            // does not know a code must treat it as informational. `live` is true whenever an engine process or lock holder exists.
+            "reasons": snap.reasons,
+            "missingEndpoints": snap.missingEndpoints,
+            "live": snap.live,
+            "stopRequested": snap.stopRequested,
+            "startupGraceSeconds": RuntimeClassifier.startupGrace(),
+            "endpoints": [
+                "docker": ["path": HarpoonPaths.dockerSocketPath, "exists": snap.sockExists, "answers": snap.dockerReady],
+                "management": ["path": HarpoonPaths.mgmtSocketPath, "exists": snap.mgmtSocketExists, "answers": mgmtReady],
+                "control": ["path": HarpoonPaths.controlSocketPath, "exists": snap.controlSocketExists]
+            ] as [String: Any]
         ]
+        if let age = snap.processAgeSeconds { json["processAgeSeconds"] = (age * 10).rounded() / 10; json["ageSource"] = snap.ageSource }
+        if snap.verification.ran {
+            json["verification"] = ["complete": snap.verification.complete, "socketOwnerPids": snap.verification.socketOwnerPids,
+                                    "diskWriterPids": snap.verification.diskWriterPids, "uninspectablePids": snap.verification.unreadablePids] as [String: Any]
+        }
         if let pid = snap.pid { json["pid"] = pid }
         // Lets the desktop show that Start/Stop/Restart would collide with a disk expansion, and which phase it is in.
         if let m = snap.meta {
@@ -56,7 +92,7 @@ func handleStatus(args: [String]=[]) -> Int32 {
         }
         return 0
     }
-    let snap = statusSnapshot()
+    let snap = statusSnapshot(verify: verify)
     // clean obviously stale pid metadata if pid dead or not harpoon, and no lock/socket
     if snap.state == "stale" {
         // optionally clean stale pid file if process gone and no lock
@@ -103,17 +139,40 @@ func handleStatus(args: [String]=[]) -> Int32 {
         }
         cliPrint("Lock: \(HarpoonPaths.lockPath)")
         cliPrint("Log: \(HarpoonPaths.logFile.path)")
+        let others = snap.missingEndpoints.filter { $0 != "docker" }
+        if !others.isEmpty {
+            cliPrint("Note: Docker is serving, but these endpoints are missing: \(describeMissingEndpoints(others))")
+        }
+        if snap.reasons.contains("lock-not-held") { cliPrint("Note: the lock file is missing or not held, although the engine is alive (run 'harpoon doctor')") }
     case "starting":
         cliPrint("Harpoon: starting")
         if let pid = snap.pid { cliPrint("PID: \(pid)") }
+        if let age = snap.processAgeSeconds { cliPrint("Started: \(describeAge(age)) ago (an engine that is still not ready after \(describeAge(RuntimeClassifier.startupGrace())) is reported as degraded)") }
         cliPrint("VM: starting")
         cliPrint("Docker: not ready")
         if let m = snap.meta { cliPrint("CPUs: \(m.cpus) Memory: \(m.memoryMiB) MiB") }
+    case "stopping":
+        cliPrint("Harpoon: stopping")
+        if let pid = snap.pid { cliPrint("PID: \(pid)") }
+        cliPrint("A stop was requested and the engine has not exited yet.")
+    case "degraded" where snap.live:
+        // An engine is alive but cannot be reached. Say exactly that, and nothing more than the evidence supports.
+        cliPrint("Harpoon: degraded (the engine is running but unreachable)")
+        if let pid = snap.pid { cliPrint("PID: \(pid) alive=\(snap.alive) harpoon=\(snap.isHarpoon)") }
+        if let age = snap.processAgeSeconds { cliPrint("Running for: \(describeAge(age))") }
+        if !snap.missingEndpoints.isEmpty { cliPrint("Missing endpoints: \(describeMissingEndpoints(snap.missingEndpoints))") }
+        if snap.sockExists && !snap.dockerReady { cliPrint("Docker socket exists but the daemon does not answer") }
+        cliPrint("Lock held: \(snap.lockHeld)")
+        cliPrint("Reasons: \(snap.reasons.joined(separator: ", "))")
+        cliPrint("The engine process is alive. Applications may still be running and serving through their forwarded ports; nothing here shows that they stopped.")
+        cliPrint("Nothing was started, stopped or repaired. 'harpoon start' will refuse while this engine is alive.")
+        cliPrint("Next: run 'harpoon doctor' for the details. To restore the endpoints, back up what you rely on, stop the engine in a controlled way ('harpoon stop') and start it again; see docs/runtime-state.md.")
     case "degraded":
         cliPrint("Harpoon: degraded")
         if let pid = snap.pid { cliPrint("PID: \(pid) alive=\(snap.alive) harpoon=\(snap.isHarpoon)") }
         cliPrint("Lock held: \(snap.lockHeld)")
         cliPrint("Socket exists: \(snap.sockExists) ready=\(snap.dockerReady)")
+        cliPrint("Reasons: \(snap.reasons.joined(separator: ", "))")
     case "stale":
         cliPrint("Harpoon: stale")
         if let pid = snap.pid { cliPrint("PID: \(pid) (stale)") }
@@ -126,6 +185,10 @@ func handleStatus(args: [String]=[]) -> Int32 {
     default:
         cliPrint("Harpoon: stopped")
         if let pid = snap.pid { cliPrint("PID: \(pid) stale") }
+        if snap.reasons.contains("ownership-unverifiable") { cliPrint("Not verified: some processes could not be inspected, so 'stopped' rests on the runtime files alone") }
+    }
+    if verify && snap.verification.ran && !snap.verification.complete && snap.state != "stopped" {
+        cliPrint("Note: ownership could not be fully verified (uninspectable processes: \(snap.verification.unreadablePids.map(String.init).joined(separator: ", ")))")
     }
     return 0
 }

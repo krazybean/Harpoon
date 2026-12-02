@@ -380,7 +380,60 @@ func resolveConfigFromArgs(_ args: [String]) -> RuntimeConfig {
     return c
 }
 
-func statusSnapshot() -> (state: String, pid: Int32?, alive: Bool, isHarpoon: Bool, lockHeld: Bool, sockExists: Bool, dockerReady: Bool, meta: RuntimeMetadata?, failure: RuntimeFailure?, dockerUnverified: Bool) {
+/// What `harpoon status` knows. Member names are the ones the old tuple had, so existing callers read it unchanged; the rest is UC-002.
+struct RuntimeSnapshot {
+    var state: String
+    var pid: Int32?
+    var alive: Bool
+    var isHarpoon: Bool
+    var lockHeld: Bool
+    var sockExists: Bool
+    var dockerReady: Bool
+    var meta: RuntimeMetadata?
+    var failure: RuntimeFailure?
+    var dockerUnverified: Bool
+    /// Machine-readable reasons (documented in docs/runtime-state.md); empty for a clean running or stopped runtime.
+    var reasons: [String] = []
+    var missingEndpoints: [String] = []
+    /// An engine process or a lock holder exists: whatever the state says, nothing may start another engine or assume this one is gone.
+    var live = false
+    var processAgeSeconds: Double? = nil
+    var ageSource = "none"
+    var mgmtSocketExists = false
+    var controlSocketExists = false
+    var stopRequested = false
+    var verification = OwnershipVerification()
+}
+
+/// The process scan behind `status --verify`, doctor and the desktop's one-time bootstrap check. Never called from a poll loop: it reads
+/// every process's descriptors (tens of milliseconds, measured), which a status that is polled every few seconds must not pay.
+func verifyRuntimeOwnership(meta: RuntimeMetadata?) -> OwnershipVerification {
+    let disk = meta?.diskResolvedPath ?? meta?.diskPath ?? RuntimeConfig.fromEnvironment().diskURL.path
+    let r = ProcessScan.run(disk: ProcessScan.identity(ofPath: disk),
+                            socketPaths: [HarpoonPaths.dockerSocketPath, HarpoonPaths.mgmtSocketPath, HarpoonPaths.controlSocketPath])
+    var v = OwnershipVerification()
+    v.ran = true
+    v.complete = r.complete
+    v.socketOwnerPids = Array(Set(r.sockets.map { $0.pid })).sorted()
+    v.diskWriterPids = Array(Set(r.writers.map { $0.pid })).sorted()
+    v.unreadablePids = Array(Set(r.gaps.filter { $0.blocking }.map { $0.pid })).sorted()
+    return v
+}
+
+/// Age of whatever holds the namespace lock, from that process's own start time. A lock FILE's timestamp is not an age: the file is
+/// reused across restarts. Only called when a lock is held but no pid file identifies the engine (a foreground `run`).
+private func lockHolderAge() -> Double? {
+    for path in [HarpoonPaths.lockPath] + (HarpoonPaths.legacyLockPath.map { [$0] } ?? []) {
+        guard let id = ProcessScan.identity(ofPath: path) else { continue }
+        let r = ProcessScan.run(disk: id, socketPaths: [])
+        let ages = r.disk.compactMap { DiskInUse.startTime(of: $0.pid) }.map { max(0, Date().timeIntervalSince($0)) }
+        if let oldest = ages.max() { return oldest }
+    }
+    return nil
+}
+
+/// `verify` adds the process scan; leave it off in anything polled.
+func statusSnapshot(verify: Bool = false) -> RuntimeSnapshot {
     let pid = readPIDFile()
     let meta = readMetadata()
     let alive: Bool
@@ -393,6 +446,9 @@ func statusSnapshot() -> (state: String, pid: Int32?, alive: Bool, isHarpoon: Bo
     }
     let lockHeld = isLockHeld()
     let sockExists = FileManager.default.fileExists(atPath: HarpoonPaths.dockerSocketPath)
+    let mgmtExists = FileManager.default.fileExists(atPath: HarpoonPaths.mgmtSocketPath)
+    let controlExists = FileManager.default.fileExists(atPath: HarpoonPaths.controlSocketPath)
+    let stopRequested = FileManager.default.fileExists(atPath: HarpoonPaths.stopFilePath)
     let probe = dockerSocketProbe(path: HarpoonPaths.dockerSocketPath)
     // HARPOON_RUNNING in the log is history, not health: it only marks readiness as unverified when the socket cannot be probed (sandbox)
     // check both primary and fallback locations due to sandbox divergence
@@ -410,20 +466,38 @@ func statusSnapshot() -> (state: String, pid: Int32?, alive: Bool, isHarpoon: Bo
         }
     }
     let readiness = dockerReadiness(sockExists: sockExists, probe: probe, logHasRunning: logHasRunning)
-    // `run` is a supported foreground entrypoint and deliberately has no launcher
-    // metadata. Its exclusive lock is therefore the secondary liveness signal.
-    let activeRuntime = (alive && isHarpoon) || lockHeld
-    let state: String
-    if activeRuntime {
-        state = sockExists && readiness.ready ? "running" : "starting"
-    } else if meta?.failure != nil {
-        state = "failed"
-    } else if pid != nil {
-        state = "stale"
-    } else if sockExists {
-        state = "degraded"
-    } else {
-        state = "stopped"
+    // How old the engine is decides "still starting" versus "lost its endpoints". Best evidence first: the process's own start time.
+    var age: Double? = nil
+    var ageSource = "none"
+    if alive && isHarpoon, let p = pid, let started = DiskInUse.startTime(of: p) {
+        age = max(0, Date().timeIntervalSince(started)); ageSource = "process"
+    } else if lockHeld, let held = lockHolderAge() {
+        age = held; ageSource = "lock-holder"
+    } else if let started = meta.flatMap({ ISO8601DateFormatter().date(from: $0.startedAt) }), alive || lockHeld {
+        age = max(0, Date().timeIntervalSince(started)); ageSource = "recorded-start"
     }
-    return (state, pid, alive, isHarpoon, lockHeld, sockExists, readiness.ready, meta, meta?.failure, readiness.unverified)
+    var evidence = RuntimeEvidence()
+    evidence.pidRecorded = pid != nil
+    evidence.processAlive = alive
+    evidence.processIsHarpoon = isHarpoon
+    evidence.lockHeld = lockHeld
+    evidence.ageSeconds = age
+    evidence.dockerSocketExists = sockExists
+    evidence.managementSocketExists = mgmtExists
+    evidence.controlSocketExists = controlExists
+    evidence.dockerReady = readiness.ready
+    evidence.dockerUnverified = readiness.unverified
+    evidence.stopRequested = stopRequested
+    evidence.failureRecorded = meta?.failure != nil
+    var classification = RuntimeClassifier.classify(evidence)
+    var verification = OwnershipVerification()
+    if verify {
+        verification = verifyRuntimeOwnership(meta: meta)
+        classification = RuntimeClassifier.reconcile(classification, recordedPid: pid, with: verification)
+    }
+    return RuntimeSnapshot(state: classification.state, pid: pid, alive: alive, isHarpoon: isHarpoon, lockHeld: lockHeld, sockExists: sockExists,
+                           dockerReady: readiness.ready, meta: meta, failure: meta?.failure, dockerUnverified: readiness.unverified,
+                           reasons: classification.reasons, missingEndpoints: classification.missingEndpoints, live: classification.live,
+                           processAgeSeconds: age, ageSource: ageSource, mgmtSocketExists: mgmtExists, controlSocketExists: controlExists,
+                           stopRequested: stopRequested, verification: verification)
 }

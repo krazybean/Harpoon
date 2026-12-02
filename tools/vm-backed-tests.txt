@@ -40,6 +40,7 @@ exempt harpoon/regression-disk-reclaim.sh stand-in process and fake guest manage
 exempt harpoon/regression-docker-diagnostics.sh offline diagnostics against doubles
 exempt harpoon/regression-lifecycle-isolation.sh fake engine in a private namespace
 exempt harpoon/regression-runtime-ownership-engine.sh runs the engine only in private namespaces with a nonexistent --kernel, so a failed guard stops at validation and nothing boots
+exempt harpoon/regression-runtime-state.sh stand-in engine and fake Docker endpoint in private namespaces; every start is given a nonexistent kernel and is refused against a live engine
 exempt harpoon/regression-stage5.sh structural tests, no VM
 exempt tools/guest-builder/regression-packaged-mgmt-migration.sh fake bundled root, no VM
 exempt tools/regression-stage2-runtime-ownership.sh offline ownership checks

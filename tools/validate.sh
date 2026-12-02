@@ -62,6 +62,12 @@ say "Run engine-level ownership checks (private namespaces, no VM; production-di
 if [ "${GITHUB_ACTIONS:-}" = "true" ]; then export HARPOON_DISPOSABLE_HOME=1; fi
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-ownership-engine.sh
 
+say "Run runtime state classification (Swift, Rust and UI decision layers, mutation-checked; no VM)"
+sh harpoon/regression-runtime-classification.sh
+
+say "Run runtime state scenarios (stand-in engine in private namespaces, including the UC-001 incident; no VM)"
+HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-state.sh
+
 say "Run config precedence regression (private namespace, no VM)"
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-config-precedence.sh
 

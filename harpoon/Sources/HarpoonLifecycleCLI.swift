@@ -89,6 +89,8 @@ func handleStart(args: [String], controlLock: LifecycleControlLock? = nil) -> In
         // lock not held but pid alive? possible race; treat as running
         cliError("HARPOON_ALREADY_RUNNING")
         cliError("Harpoon already running PID \(pid)")
+        // Alive is not the same as reachable: say how to tell, and that nothing was started, stopped or repaired.
+        cliError("Run 'harpoon status' to see whether it can be reached (a live engine that lost its endpoints is reported as degraded), and 'harpoon doctor' for details. Nothing was started, stopped or repaired.")
         return 10
     }
     // stale pid cleanup before start

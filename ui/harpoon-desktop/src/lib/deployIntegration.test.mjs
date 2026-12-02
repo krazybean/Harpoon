@@ -3,6 +3,7 @@ import { dialogAllowed, dialogAllowedFor } from "../views/deploy/context.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parseDeployHash, SCENARIOS } from "./deployPreview.ts";
+import { runtimeForDeployments } from "./lifecycle.ts";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const deployFiles = () => [
@@ -58,7 +59,16 @@ test("the app wires Deployments as one additional, lazy-loaded navigation item a
 
 test("the Deployments runtime comes from Harpoon's real status unless a simulation override is set", () => {
   const app = read("../App.tsx");
-  assert.match(app, /realRuntime: RuntimeState = status\?\.state === "running" \? \(status\.dockerReady \? "connected" : "docker-not-ready"\)/);
+  // The mapping moved out of an inline expression into one pure function (UC-002), so it can be tested as behaviour and so a live engine
+  // that cannot be reached is never reported to the Deployments views as "stopped". What the inline expression said is kept, case by case.
+  assert.match(app, /realRuntime: RuntimeState = runtimeForDeployments\(status, bootstrapPhase\);/);
+  assert.equal(runtimeForDeployments({ state: "running", dockerReady: true }), "connected");
+  assert.equal(runtimeForDeployments({ state: "running", dockerReady: false }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "starting" }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "booting" }), "docker-not-ready");
+  assert.equal(runtimeForDeployments({ state: "stopped" }), "stopped");
+  assert.equal(runtimeForDeployments({ state: "stale" }), "stopped");
+  assert.equal(runtimeForDeployments(null), "stopped");
   assert.match(read("../views/deploy/DeployView.tsx"), /runtimeOverride \?\? realRuntime/);
 });
 

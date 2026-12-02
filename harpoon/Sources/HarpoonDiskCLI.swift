@@ -255,7 +255,7 @@ func handleDiskResize(args: [String]) -> Int32 {
         return 2
     }
     let snap = statusSnapshot()
-    if snap.state == "running" || snap.state == "starting" || snap.state == "booting" {
+    if snap.state == "running" || snap.state == "starting" || snap.state == "booting" || snap.state == "stopping" || snap.live {
         cliError("Harpoon VM must be stopped to resize — run: harpoon stop")
         cliError("Current state: \(snap.state)")
         return 1
@@ -349,6 +349,11 @@ func handleDiskExpand(args: [String]) -> Int32 {
     let running = snap.state == "running"
     if snap.state == "starting" || snap.state == "booting" || snap.state == "stopping" {
         cliError("Harpoon is \(snap.state); wait for it to settle, then retry")
+        return 1
+    }
+    if snap.state == "degraded" && snap.live {
+        // An engine is alive but unreachable: this command cannot tell whether a VM is running, and must not plan as if it were not.
+        cliError("Harpoon's engine is running but unreachable (\(snap.reasons.joined(separator: ", "))); nothing was changed. Run 'harpoon doctor', stop it in a controlled way, then retry")
         return 1
     }
     let startArgs = restartStartArgs([])
