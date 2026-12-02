@@ -59,7 +59,7 @@ enum HarpoonPaths {
     // below lives in HarpoonRoots.runDir: /tmp in production, the test root under HARPOON_TEST_TMPDIR.
     static var lockPath: String { HarpoonRoots.lockDir + "/harpoon.lock" }
     /// The pre-UC-001 lock. Production only. Taken by a new engine only if it exists, never created (it carries no safety of its own).
-    static var legacyLockPath: String? { HarpoonRoots.testRoot == nil ? "/tmp/harpoon.lock" : nil }
+    static var legacyLockPath: String? { HarpoonRoots.testRoot == nil ? HarpoonRoots.runDir + "/harpoon.lock" : nil }
     static var dockerSocketPath: String { HarpoonRoots.runDir + "/harpoon-docker.sock" }
     static var controlSocketPath: String { HarpoonRoots.runDir + "/harpoon-control" }
     static var mgmtSocketPath: String { HarpoonRoots.runDir + "/harpoon-mgmt.sock" }

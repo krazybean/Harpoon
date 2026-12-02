@@ -117,8 +117,15 @@ def test_no_lifecycle_name_is_hardcoded_outside_the_namespace() -> None:
     assert "let lockPath = HarpoonPaths.lockPath" in MAIN and "let stopFile = HarpoonPaths.stopFilePath" in MAIN
     assert "HarpoonRoots.isolationError()" in MAIN.split("let cliArgs", 1)[0], "isolation must be checked before any command"
     paths = (ROOT / "harpoon/Sources/HarpoonRuntimeState.swift").read_text().split("enum HarpoonPaths", 1)[1].split("final class", 1)[0]
-    for name in ("lockPath", "dockerSocketPath", "controlSocketPath", "mgmtSocketPath", "lifecycleLockPath", "stopFilePath"):
+    for name in ("dockerSocketPath", "controlSocketPath", "mgmtSocketPath", "stopFilePath"):
         assert f"static var {name}: String {{ HarpoonRoots.runDir" in paths, name
+    # The two locks moved out of /tmp (UC-001: macOS housekeeping removes lock files nobody writes to). They must still resolve inside the
+    # test root in a namespace, and in production must be a persistent per-user directory, never /tmp.
+    for name in ("lockPath", "lifecycleLockPath"):
+        assert f"static var {name}: String {{ HarpoonRoots.lockDir" in paths, name
+    roots = (ROOT / "harpoon/Sources/RuntimeConfig.swift").read_text()
+    assert 'static var lockDir: String { testRoot ?? productionSupport + "/run" }' in roots, "the lock directory must be the test root, else persistent storage"
+    assert "legacyLockPath: String? { HarpoonRoots.testRoot == nil" in paths, "a test namespace must never take the production legacy lock"
 
 
 def test_test_root_disables_production_fallbacks() -> None:
