@@ -54,6 +54,8 @@ enum HarpoonPaths {
     static var jsonFile: URL { appSupportDir.appendingPathComponent("runtime.json") }
     static var logFile: URL { appSupportDir.appendingPathComponent("harpoon.log") }
     static var logFilePrev: URL { appSupportDir.appendingPathComponent("harpoon.log.1") }
+    /// What the running engine has stated once this session (HARPOON_RUNNING and so on). Survives the log rotating. See SessionMarkers.
+    static var markersFile: URL { appSupportDir.appendingPathComponent("runtime.markers") }
     static var configFile: URL { appSupportDir.appendingPathComponent("config.json") }
     // The two locks live in HarpoonRoots.lockDir (persistent in production, the test root under HARPOON_TEST_TMPDIR); every other name
     // below lives in HarpoonRoots.runDir: /tmp in production, the test root under HARPOON_TEST_TMPDIR.
@@ -325,12 +327,37 @@ func ensureAppSupport() -> String? {
     }
 }
 
+/// Before a start: the previous run's log becomes history (harpoon.log -> .1 -> ... -> .N, the oldest dropped). The engine rotates the same
+/// chain on its own while it runs, so one policy (LogPolicy) bounds what is kept.
 func rotateLog() {
-    let fm = FileManager.default
-    if fm.fileExists(atPath: HarpoonPaths.logFile.path) {
-        try? fm.removeItem(at: HarpoonPaths.logFilePrev)
-        try? fm.moveItem(at: HarpoonPaths.logFile, to: HarpoonPaths.logFilePrev)
+    let path = HarpoonPaths.logFile.path
+    if FileManager.default.fileExists(atPath: path) { _ = LogRotation.rotate(path: path, keep: LogPolicy.fromEnvironment().keep) }
+    unlink(path + ".next")   // left by an engine that died mid-rotation
+}
+
+/// The markers of the engine session that is alive now, or nil. A marker file of an engine that has exited (or whose pid was reused) is
+/// history, never evidence about the current session.
+func liveSessionMarkers() -> SessionMarkers? {
+    guard let m = SessionMarkerFile.read(path: HarpoonPaths.markersFile.path) else { return nil }
+    let alive = isProcessAlive(pid: m.pid)
+    let current = m.isCurrent(processAlive: alive, processIsHarpoon: alive && isHarpoonProcess(pid: m.pid), processStart: alive ? DiskInUse.startTime(of: m.pid) : nil)
+    return current ? m : nil
+}
+
+/// Whether the engine that is alive now has stated any of `names`: from its session markers; or, for an engine that predates them, from a
+/// bounded window of its log (its start and its latest lines; never the whole file). Never true for an engine that is not alive.
+func engineStated(_ names: [String], engineAlive: Bool, logPaths: [String] = [HarpoonPaths.logFile.path]) -> Bool {
+    if let m = liveSessionMarkers() { return names.contains { m.has($0) } }
+    guard engineAlive else { return false }
+    for path in logPaths {
+        if let window = BoundedLog.window(path: path), names.contains(where: { window.contains($0) }) { return true }
     }
+    return false
+}
+
+func engineAliveNow() -> Bool {
+    if let p = readPIDFile(), isProcessAlive(pid: p), isHarpoonProcess(pid: p) { return true }
+    return isLockHeld()
 }
 
 func parseResourceArgs(_ args: [String]) -> (cpus: Int?, memory: Int?, kernel: String?, initramfs: String?, disk: String?, diskSize: String?, passthrough: [String]) {
@@ -459,12 +486,7 @@ func statusSnapshot(verify: Bool = false) -> RuntimeSnapshot {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Harpoon/harpoon.log").path,
         "/tmp/harpoon.log"
     ]
-    for cand in logCandidates {
-        if let log = try? String(contentsOfFile: cand, encoding: .utf8), log.contains("HARPOON_RUNNING") {
-            logHasRunning = true
-            break
-        }
-    }
+    logHasRunning = engineStated(["HARPOON_RUNNING"], engineAlive: (alive && isHarpoon) || lockHeld, logPaths: logCandidates)
     let readiness = dockerReadiness(sockExists: sockExists, probe: probe, logHasRunning: logHasRunning)
     // How old the engine is decides "still starting" versus "lost its endpoints". Best evidence first: the process's own start time.
     var age: Double? = nil

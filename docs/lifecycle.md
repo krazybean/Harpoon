@@ -4,7 +4,7 @@ Harpoon M7 turns the Phase 1 foreground VM process into a background-managed ser
 
 ## Process Model
 
-> The states `harpoon status` reports, and how they are decided, are in [runtime state](runtime-state.md).
+> The states `harpoon status` reports, and how they are decided, are in [runtime state](runtime-state.md). The log's size, rotation and reads are in [runtime logging](runtime-logging.md).
 
 Before M7, `harpoon` *was* the VM runtime: running it held the foreground RunLoop, VM, vsock bridge, and `/tmp/harpoon.lock`.
 
@@ -50,7 +50,7 @@ It does not mutate shell env.
 `harpoon start` does:
 
 1. Check already-running via the `flock` probe of the namespace lock (`~/Library/Application Support/Harpoon/run/harpoon.lock`, plus the legacy `/tmp/harpoon.lock` if it exists), PID liveness and a process scan for other writers of the disk (see [runtime ownership](runtime-ownership.md)). If held, prints `HARPOON_ALREADY_RUNNING` and exits 10 without unlinking existing sockets.
-2. Ensure runtime dir, rotate `harpoon.log` → `harpoon.log.1`.
+2. Ensure runtime dir, rotate the previous run's log into the bounded history (`harpoon.log` → `harpoon.log.1` → … see [runtime logging](runtime-logging.md)).
 3. Spawn `harpoon run` via `Process` with stdin = nullDevice, stdout/stderr → `harpoon.log`, child survives terminal exit (orphaned to launchd).
 4. Write `runtime.pid` and `runtime.json` (pid, startedAt, cpus, memoryMiB, diskPath, socketPath, uuid, binary).
 5. Poll up to 60s for `HARPOON_RUNNING` in log + socket exists. On success print running info; on failure print tail, clean pid/json, return nonzero, keep log.
@@ -67,7 +67,8 @@ Preferred durable location:
   runtime.pid      # pid of background runtime
   runtime.json     # {pid, startedAt, cpus, memoryMiB, diskPath, socketPath, uuid, binary}
   harpoon.log      # current run log (stderr)
-  harpoon.log.1    # previous run log (rotation on start)
+  harpoon.log.1    # previous log; .2 and .3 older. The engine also rotates by size while it runs (runtime-logging.md)
+  runtime.markers  # facts the running engine stated once (HARPOON_RUNNING, ...); survives the log rotating
 ```
 
 Ephemeral:

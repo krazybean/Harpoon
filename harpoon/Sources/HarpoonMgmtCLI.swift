@@ -30,9 +30,8 @@ func connectMgmtSocket() -> Int32? {
 }
 
 func managementListenerReady() -> Bool {
-    guard FileManager.default.fileExists(atPath: HarpoonPaths.mgmtSocketPath),
-          let log = try? String(contentsOfFile: HarpoonPaths.logFile.path, encoding: .utf8) else { return false }
-    return log.contains("HARPOON_MGMT_LISTENER_READY") || log.contains("HARPOON_MGMT_READY")
+    guard FileManager.default.fileExists(atPath: HarpoonPaths.mgmtSocketPath) else { return false }
+    return engineStated(["HARPOON_MGMT_LISTENER_READY", "HARPOON_MGMT_READY"], engineAlive: engineAliveNow())
 }
 
 func isMgmtServiceReachable() -> Bool {
@@ -105,7 +104,8 @@ func waitForManagementReady() -> Bool {
 }
 
 func managementFailureReason() -> String {
-    guard let log = try? String(contentsOfFile: HarpoonPaths.logFile.path, encoding: .utf8) else { return "no runtime log" }
+    // The last management line is a recent one: the end of the log is enough, and costs the same however large the log has grown.
+    guard let log = BoundedLog.tail(path: HarpoonPaths.logFile.path, maxBytes: 256 * 1024) else { return "no runtime log" }
     return log.split(separator: "\n").reversed().first { $0.contains("HARPOON_MGMT_") }.map(String.init) ?? "no guest management readiness marker"
 }
 

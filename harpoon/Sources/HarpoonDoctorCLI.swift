@@ -194,11 +194,7 @@ func handleDoctor() -> Int32 {
                 }
             }
         }
-        if let log = try? String(contentsOfFile: HarpoonPaths.logFile.path, encoding: .utf8) {
-            check(log.contains("HARPOON_MGMT_READY"), "HARPOON_MGMT_READY in log")
-        } else {
-            check(false, "HARPOON_MGMT_READY in log")
-        }
+        check(engineStated(["HARPOON_MGMT_READY"], engineAlive: engineAliveNow()), "HARPOON_MGMT_READY in log")
     } else {
         cliPrint("INFO  mgmt exists=\(mgmtExists) (expected when running)")
     }

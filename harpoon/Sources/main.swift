@@ -1,10 +1,7 @@
 import Foundation
 import Virtualization
 
-func log(_ m: String) {
-    let ts = ISO8601DateFormatter().string(from: Date())
-    fputs("[\(ts)] \(m)\n", stderr)
-}
+func log(_ m: String) { EngineLog.shared.write(m) }
 
 private let vmStartDiagnosticMaxDepth = 4
 private let vmStartDiagnosticMaxEntries = 24
@@ -225,6 +222,10 @@ case .failure(let refusal):
     fputs(refusal.exitCode == 10 ? "HARPOON_ALREADY_RUNNING\n\(refusal.message)\n" : "HARPOON_OWNERSHIP_UNVERIFIED \(refusal.message)\n", stderr)
     exit(refusal.exitCode)
 }
+// This process owns the namespace, so it alone may rotate the log it writes to and keep the session markers readers rely on. (A process
+// that was refused above must touch neither: it is not the engine.) Rotation applies only when stderr is the log file the launcher opened.
+EngineLog.shared.activate(logPath: HarpoonPaths.logFile.path, policy: LogPolicy.fromEnvironment())
+EngineLog.shared.beginSession(markersPath: HarpoonPaths.markersFile.path)
 // An isolated namespace never uses the production disk, whatever named it (--disk, HARPOON_DISK, the config), by alias or hard link.
 // Checked before anything else about the host, so it holds even where VMs cannot run.
 if let why = HarpoonRoots.isolationDiskError(config.diskURL.path) {
@@ -333,6 +334,7 @@ func initiateShutdown(reason: String, failureCode: Int32 = 0) {
     manager.markExplicitStop()
     lifecycle.transition(to: .stopping)
     log("SHUTDOWN_INITIATED reason=\(reason) HARPOON_SIGNAL_RECEIVED \(reason)")
+    EngineLog.shared.mark("SHUTDOWN_INITIATED")
     manager.serialPoll?.cancel()
     manager.stopBridges()
     if let vm = manager.vm {
@@ -404,6 +406,7 @@ readyPoll.setEventHandler {
         lifecycle.transition(to: .running)
         log("VM Running, vsock bridge active, socket \(config.dockerSocketPath)")
         log("HARPOON_RUNNING")
+        EngineLog.shared.mark("HARPOON_RUNNING")
         let exists = FileManager.default.fileExists(atPath: config.dockerSocketPath)
         log("HARPOON_DOCKER_SOCK_EXISTS \(exists) perms=\( (try? FileManager.default.attributesOfItem(atPath: config.dockerSocketPath)[.posixPermissions] ) ?? 0 )")
     }

@@ -68,6 +68,10 @@ sh harpoon/regression-runtime-classification.sh
 say "Run runtime state scenarios (stand-in engine in private namespaces, including the UC-001 incident; no VM)"
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-state.sh
 
+say "Run bounded runtime logging (rotation, bounded reads, memory and time at 1 MiB / 100 MiB / 684 MB; no VM)"
+# CI has the memory to measure the pre-change whole-file read at the size of the incident (about twice the file); a developer Mac measures it to 100 MiB.
+HARPOON_LEGACY_MAX_MB="${HARPOON_LEGACY_MAX_MB:-$([ -n "${GITHUB_ACTIONS:-}" ] && echo 700 || echo 100)}" HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-runtime-log.sh
+
 say "Run config precedence regression (private namespace, no VM)"
 HARPOON_BIN="$ROOT/harpoon/build/harpoon" sh harpoon/regression-config-precedence.sh
 

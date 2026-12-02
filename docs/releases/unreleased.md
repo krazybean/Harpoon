@@ -6,6 +6,22 @@ When a change lands that users or testers should know about, add a section below
 
 What shipped in rc.5 (everything merged after rc.4) is in the [rc.5 notes](v2.0.0-rc.5.md); what shipped in rc.4 is in [changes since rc.3](changes-since-rc.3.md). The baseline for the stable 2.0.0 draft is rc.5 as a testing build only; see the [v2.0.0 draft notes](v2.0.0.md).
 
+## Bounded runtime logging (UC-003)
+
+A production engine's `harpoon.log` reached 684 MB in about 17 days (about 623 MB of it in a three-day burst of per-request lines), rotation happened only when
+`harpoon start` ran, and one `harpoon status --json` read the whole file into a `String` and peaked at about 1.38 GB.
+
+In `main` only (no release contains it):
+
+- **The engine rotates its own log while it runs**: at 16 MiB, keeping 3 older files (64 MiB at most), by renames and a `dup2` of its own stderr (renaming a file does
+  not move a process that has it open). A failed rotation never stops the engine; it is retried and reported. `HARPOON_LOG_MAX_BYTES` and `HARPOON_LOG_KEEP` override.
+- **No diagnostic reads the whole log.** Readiness and shutdown markers the engine states once are kept in a small `runtime.markers` file that belongs to one engine
+  session, so an old failure or marker can never be read as the current runtime's. Other reads are bounded windows or `tail`.
+- **Routine per-request and per-connection lines are trace lines** (`HARPOON_LOG_TRACE=1`); failures, lifecycle lines and a changed port-sync result are still always logged.
+- Compatibility: `status`, `doctor`, `logs` and the desktop's diagnostics keep their output and their meaning. See [runtime logging](../runtime-logging.md).
+
+Limits: an engine already running keeps its unbounded log until it restarts (its reads are bounded now); rotation does not apply to a foreground `harpoon run` writing to a terminal.
+
 ## Runtime ownership and admission safety (UC-001)
 
 An engine whose `/tmp` lock file and sockets had disappeared kept serving, while status reported "starting" and doctor reported nothing wrong. The cause of the *sockets* disappearing is **not established**; the lock file and the memory reservation are plain files that macOS's daily `/tmp` housekeeping is built to remove. **rc.5 and every earlier build have this weakness.**

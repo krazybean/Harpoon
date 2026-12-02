@@ -276,7 +276,7 @@ func handleLogs(args: [String]) -> Int32 {
             if let s = String(data: data, encoding: .utf8) { print(s, terminator: "") }
         } catch {
             // fallback read file
-            if let s = try? String(contentsOfFile: logPath, encoding: .utf8) {
+            if let s = BoundedLog.tail(path: logPath, maxBytes: 4 * 1024 * 1024) {   // the last lines, not the whole file
                 let all = s.components(separatedBy: "\n")
                 let tail = all.suffix(n).joined(separator: "\n")
                 print(tail)
@@ -284,9 +284,8 @@ func handleLogs(args: [String]) -> Int32 {
         }
         return 0
     } else {
-        if let s = try? String(contentsOfFile: logPath, encoding: .utf8) {
-            print(s, terminator: "")
-        } else {
+        fflush(stdout)
+        if !BoundedLog.stream(path: logPath, to: STDOUT_FILENO) {   // in fixed chunks: printing a log never holds it in memory
             cliError("failed to read \(logPath)")
             return 1
         }

@@ -51,6 +51,10 @@ final class PortForwardManager {
     var mgmtVsockPort: UInt32 = 2377
     private var pendingRelays: Set<String> = []
     private var reportedUnsupported: Set<String> = []
+    private var lastSyncResult = ""
+    /// Routine per-sync lines are traced (HARPOON_LOG_TRACE=1). A sync that found something different from the last one is not routine.
+    private func trace(_ m: String) { EngineLog.shared.traceWrite(m) }
+    private func syncResult(_ m: String) { if m != lastSyncResult { lastSyncResult = m; log(m) } else { trace(m) } }
     // key = "127.0.0.1:8080/tcp"  (hostAddr:hostPort/proto)
     private var forwards: [String: Forward] = [:]
     private var dockerPoll: DispatchSourceTimer?
@@ -139,7 +143,7 @@ final class PortForwardManager {
         }
         guard let dev = vsockDevice else { completion(nil); return }
         guard vsockHealth.allow() else { log("HARPOON_PORT_VSOCK_SKIPPED guest vsock unavailable"); completion(nil); return }
-        log("HARPOON_PORT_VSOCK_CONNECT \(path)")
+        trace("HARPOON_PORT_VSOCK_CONNECT \(path)")
         // A connect the framework never answers must not hold syncInFlight forever (it did: port sync stopped for good).
         let pending = PendingConnect()
         DispatchQueue.main.asyncAfter(deadline: .now() + BridgeLimits().connectTimeoutSeconds) {
@@ -197,19 +201,19 @@ final class PortForwardManager {
         guard let gip = guestIP else { return }
         guard vsockDevice != nil else { return }
         syncInFlight = true
-        log("HARPOON_PORT_SYNC_START")
+        trace("HARPOON_PORT_SYNC_START")
         vsockFetch(path: "/containers/json?all=1") { [weak self] data in
             guard let self = self else { return }
             // keep syncInFlight on main
             assert(Thread.isMainThread)
             defer { self.syncInFlight = false }
             guard let data = data else {
-                self.log("HARPOON_PORT_SYNC_RESULT containers=0 mappings=0")
+                self.syncResult("HARPOON_PORT_SYNC_RESULT containers=0 mappings=0")
                 return
             }
             let decoder = JSONDecoder()
             guard let arr = try? decoder.decode([DockerContainerSummary].self, from: data) else {
-                self.log("HARPOON_PORT_SYNC_RESULT containers=0 mappings=0")
+                self.syncResult("HARPOON_PORT_SYNC_RESULT containers=0 mappings=0")
                 return
             }
             var desired: [String: Desired] = [:]
@@ -240,7 +244,7 @@ final class PortForwardManager {
                     desired[key] = Desired(hostPort: hostPort, guestHostPort: guestHostPort, containerPort: containerPort, proto: proto, containerId: c.Id, containerName: cleanName, route: route)
                 }
             }
-            self.log("HARPOON_PORT_SYNC_RESULT containers=\(arr.count) mappings=\(desired.count)")
+            self.syncResult("HARPOON_PORT_SYNC_RESULT containers=\(arr.count) mappings=\(desired.count)")
             self.reconcile(desired: desired, guestIP: gip)
         }
     }

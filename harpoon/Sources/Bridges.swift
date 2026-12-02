@@ -7,6 +7,8 @@ final class BridgeSet {
     let vsockDevice: VZVirtioSocketDevice?
     let balloonDevice: VZVirtioTraditionalMemoryBalloonDevice?
     let log: (String)->Void
+    /// Routine per-request and per-connection lines: off unless HARPOON_LOG_TRACE=1 (see EngineLog). Failures always use `log`.
+    func logTrace(_ m: String) { EngineLog.shared.traceWrite(m) }
     lazy var translator: HostPathTranslator = {
         let roots = config.sharedRoots + [SharedRoot(hostPath: config.shareHostPath, guestPath: "/mnt/harpoon-share", tag: config.virtioFSTag)]
         return HostPathTranslator(roots: roots, log: log)
