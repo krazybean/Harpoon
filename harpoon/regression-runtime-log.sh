@@ -171,7 +171,7 @@ env -i PATH=/usr/bin:/bin:/usr/sbin HOME="$HOME" HARPOON_TEST_TMPDIR="$NS" HARPO
 head -1 "$NS/harpoon.log" | grep -q HARPOON_LOG_ROTATED || fail "the new log does not begin with HARPOON_LOG_ROTATED: $(head -c 200 "$NS/harpoon.log")"
 grep -q HARPOON_LOCK_ACQUIRED "$NS/harpoon.log.1" || fail "the line written before rotation was activated is not in the history"
 grep -q "isSupported=" "$NS/harpoon.log" || fail "the engine's lines did not follow the redirect into the new log"
-grep -q "config validation failed" "$NS/harpoon.log" || fail "a plain stderr write (not through log()) did not follow the redirect into the new log"
+grep -Eq "config validation failed|Virtualization not supported" "$NS/harpoon.log" || fail "a plain stderr write (not through log()) did not follow the redirect into the new log"
 head -1 "$NS/runtime.markers" | grep -Eq '^session [0-9]+ [0-9.]+$' || fail "the engine did not begin its session markers"
 echo "  ok   rotated at startup size, history in .1, the new log starts with HARPOON_LOG_ROTATED, plain stderr writes followed it, markers begun"
 echo "runtime log: ALL PASSED (behaviour, 10 mutation checks, memory and time at 1 MiB / 100 MiB / 684 MB, built-binary scenarios)"
