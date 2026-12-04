@@ -6,8 +6,9 @@
 |---|---|
 | `main` | Active development |
 | `0.1.x` | Current stable release line (latest stable: `v0.1.1`) |
-| `2.0.0-rc.5` | Current testing prerelease: security reports are welcome and handled, but it is not a stable release and carries no support commitment |
-| `2.0.0-rc.4` | Previous testing prerelease: reports are welcome, fixes ship in the current prerelease or later, and it carries no support commitment |
+| `2.0.0-rc.6` | Current testing prerelease: security reports are welcome and handled, but it is not a stable release and carries no support commitment |
+| `2.0.0-rc.5` | Previous testing prerelease: reports are welcome, fixes ship in the current prerelease or later, and it carries no support commitment |
+| `2.0.0-rc.4` | Older testing prerelease: reports are welcome, fixes ship in the current prerelease or later, and it carries no support commitment |
 | Older pre-release tags (including `2.0.0-rc.1`, `rc.2` and `rc.3`) | Not supported |
 
 Users on an older `0.1.x` patch release should upgrade to the latest published `0.1.x` release before reporting a version-specific issue when practical.
