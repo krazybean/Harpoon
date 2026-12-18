@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+raise SystemExit(3)  # verification: simulated classifier crash
 """Conservative CI change classifier. See docs/ci.md.
 
 Maps a set of changed paths to (a) spec categories, (b) the tools/validate.sh groups that can be affected,
