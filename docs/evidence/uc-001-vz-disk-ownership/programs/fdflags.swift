@@ -17,3 +17,5 @@ for f in buf.prefix(Int(n) / MemoryLayout<proc_fdinfo>.stride) where f.proc_fdty
     let ext = (withUnsafeBytes(of: vp.pvip.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) } as NSString).pathExtension
     print(String(format: "  fd %d  size=%lld  ext=.%@  openflags=0x%x  FHASLOCK=%@  rw=%@", f.proc_fd, Int64(st.vst_size), ext, flags, flags & 0x4000 != 0 ? "YES" : "no", flags & 2 != 0 ? "w" : "r"))
 }
+
+// verification: comment only
