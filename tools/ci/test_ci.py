@@ -13,7 +13,7 @@ import classify, gate  # noqa: E402
 ALL = set(classify.ALL_GROUPS)
 
 
-def run(paths, event="pull_request", head_ref="", base_ref="main", status="M"):
+def run(paths, event="pull_request", head_ref="", base_ref=classify.MAIN_BRANCH, status="M"):
     return classify.decide(classify.parse_changes(["%s\t%s" % (status, p) for p in paths]), event, head_ref, base_ref)
 
 

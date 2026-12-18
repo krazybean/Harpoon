@@ -15,6 +15,7 @@ import argparse, json, os, re, subprocess, sys
 ALL_GROUPS = ("build", "runtime", "workflows", "vmworkflows", "release", "frontend", "tauri")
 CATEGORIES = ("documentation", "frontend", "rust_tauri", "swift_runtime", "guest_runtime", "deployment", "packaging", "ci_infra")
 DEPLOY_CRATES = ("deploy", "deploy-cli", "deploy-docker", "deploy-git", "deploy-journal", "deploy-keychain")
+MAIN_BRANCH = "main"  # PRs against any other base always get full validation
 UI = "ui/harpoon-desktop/"
 
 # Paths whose change must run everything: the classifier and the validation orchestration.
@@ -94,14 +95,14 @@ def parse_changes(lines):
     return paths
 
 
-def decide(paths, event="pull_request", head_ref="", base_ref="main", diff_ok=True):
+def decide(paths, event="pull_request", head_ref="", base_ref=MAIN_BRANCH, diff_ok=True):
     reasons, cats, groups = [], set(), set()
     full = False
     if not diff_ok:
         full = True; reasons.append("diff unavailable or failed")
     if event in FULL_EVENTS:
         full = True; reasons.append("event %s always runs full validation" % event)
-    if base_ref and base_ref != "main":
+    if base_ref and base_ref != MAIN_BRANCH:
         full = True; reasons.append("base branch %s is not main" % base_ref)
     if FULL_BRANCH.match(head_ref or ""):
         full = True; reasons.append("release branch %s" % head_ref)
@@ -150,7 +151,7 @@ def main(argv=None):
     env = os.environ
     event = a.event or (env.get("GITHUB_EVENT_NAME") if a.github else "pull_request")
     head_ref = a.head_ref if a.head_ref is not None else (env.get("GITHUB_HEAD_REF", "") if a.github else "")
-    base_ref = a.base_ref if a.base_ref is not None else (env.get("GITHUB_BASE_REF", "main") if a.github else "main")
+    base_ref = a.base_ref if a.base_ref is not None else (env.get("GITHUB_BASE_REF", MAIN_BRANCH) if a.github else MAIN_BRANCH)
     base = a.base
     if a.github and not base and event == "pull_request":
         try:
