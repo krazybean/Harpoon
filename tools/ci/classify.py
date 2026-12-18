@@ -58,6 +58,18 @@ RULES = [(re.compile(p), c, g) for p, c, g in RULES]
 SH = re.compile(r"\.sh$")
 SH_GROUPS = ("runtime",)
 
+# --- CodeQL analysis inputs (docs/ci.md, "CodeQL"): derived from the extractor logs and SARIF rule sets of real runs, not from directory names ---
+# JS/TS: the extractor reads these file types anywhere in the repository (docs/ui and harpoon/fixtures hold some), package.json
+# (js/insecure-dependency) and tsconfig. YAML and JSON data files are extracted too, but none of the 87 default rules targets them.
+JS_CODEQL = re.compile(r"(\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html?|xhtml?|vue|hbs|ejs|njk)$|(^|/)(package(-lock)?|tsconfig[^/]*|jsconfig[^/]*)\.json$|^" + re.escape(UI) + r"(src|scripts)/)")
+# Rust: every .rs file, Cargo manifests and lockfiles, toolchain pins, and the crate directories themselves (build-mode none: syntactic extraction).
+RUST_CODEQL = re.compile(r"(\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/|^(" + "|".join(DEPLOY_CRATES) + r")/|^" + re.escape(UI) + r"src-tauri/)")
+# The analysis configuration, the classifier that selects analyses, and the cross-language decision layers (Swift, Rust and UI copies of one
+# classification, kept in step by regression-runtime-classification.sh): any change runs every language.
+CODEQL_ALL = re.compile(r"^(tools/ci/|\.github/workflows/codeql\.yml$|\.github/codeql/"
+                        r"|harpoon/Sources/RuntimeClassification\.swift$|harpoon/regression-runtime-classification[^/]*$"
+                        r"|" + re.escape(UI) + r"src-tauri/src/runtime_state\.rs$"
+                        r"|" + re.escape(UI) + r"src/lib/(lifecycle\.ts|lifecycle\.test\.mjs|diskCapacity\.ts)$)")
 SWIFT_CODEQL = re.compile(r"^(harpoon/(Sources/|build\.sh$|MIN_MACOS$|entitlements\.plist$)|\.github/(workflows/codeql\.yml|codeql/)|.*\.swift$)")
 DMG = re.compile(
     r"^(harpoon/(Sources/|third-party/|build\.sh$|fetch-[a-z-]+\.sh$|MIN_MACOS$|entitlements\.plist$|package\.sh$|install\.sh$)"
@@ -98,35 +110,41 @@ def parse_changes(lines):
 def decide(paths, event="pull_request", head_ref="", base_ref=MAIN_BRANCH, diff_ok=True):
     reasons, cats, groups = [], set(), set()
     full = False
+    cq_all = False  # every CodeQL language runs; separate from `full` because validation.yml and validate.sh are not analysis inputs
     if not diff_ok:
-        full = True; reasons.append("diff unavailable or failed")
+        full = cq_all = True; reasons.append("diff unavailable or failed")
     if event in FULL_EVENTS:
-        full = True; reasons.append("event %s always runs full validation" % event)
+        full = cq_all = True; reasons.append("event %s always runs full validation" % event)
     if base_ref and base_ref != MAIN_BRANCH:
-        full = True; reasons.append("base branch %s is not main" % base_ref)
+        full = cq_all = True; reasons.append("base branch %s is not main" % base_ref)
     if FULL_BRANCH.match(head_ref or ""):
-        full = True; reasons.append("release branch %s" % head_ref)
+        full = cq_all = True; reasons.append("release branch %s" % head_ref)
     if diff_ok and not paths and event == "pull_request":
-        full = True; reasons.append("empty diff is never assumed documentation-only")
-    swift = dmg = False
+        full = cq_all = True; reasons.append("empty diff is never assumed documentation-only")
+    js = rust = swift = dmg = False
     for p in paths:
         c, g, known = classify_path(p)
         if FULL_PATHS.match(p):
             full = True; reasons.append("classifier or validation orchestration changed: %s" % p)
         elif not known:
-            full = True; reasons.append("unclassified path: %s" % p)
+            full = cq_all = True; reasons.append("unclassified path: %s" % p)
+        if CODEQL_ALL.match(p):
+            cq_all = True; reasons.append("CodeQL configuration, classifier or shared interface changed: %s" % p)
         cats |= c; groups |= g
-        swift = swift or bool(SWIFT_CODEQL.match(p))
+        js = js or bool(JS_CODEQL.search(p)); rust = rust or bool(RUST_CODEQL.search(p)); swift = swift or bool(SWIFT_CODEQL.match(p))
         dmg = dmg or bool(DMG.match(p))
     if full:
-        groups = set(ALL_GROUPS); swift = True; dmg = True; cats.add("full")
+        groups = set(ALL_GROUPS); dmg = True; cats.add("full")
+    if cq_all:
+        js = rust = swift = True
     ordered = [g for g in ALL_GROUPS if g in groups]
     return {
         "full": full,
         "categories": sorted(cats),
         "groups": ordered,
         "run_validation": bool(ordered),
-        "codeql_swift": swift,
+        "codeql": {"javascript-typescript": js, "rust": rust, "swift": swift},
+        "codeql_swift": swift,  # kept for readers of the Phase 1 output
         "dmg": dmg,
         "reasons": sorted(set(reasons)),
         "files": len(paths),
@@ -174,9 +192,10 @@ def main(argv=None):
     print(json.dumps(result, indent=2))
     if a.github and env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a") as f:
-            f.write("full=%s\nrun_validation=%s\ngroups=%s\ncodeql_swift=%s\ndmg=%s\n" % (
+            f.write("full=%s\nrun_validation=%s\ngroups=%s\ncodeql_js=%s\ncodeql_rust=%s\ncodeql_swift=%s\ndmg=%s\n" % (
                 str(result["full"]).lower(), str(result["run_validation"]).lower(), " ".join(result["groups"]),
-                str(result["codeql_swift"]).lower(), str(result["dmg"]).lower()))
+                str(result["codeql"]["javascript-typescript"]).lower(), str(result["codeql"]["rust"]).lower(),
+                str(result["codeql"]["swift"]).lower(), str(result["dmg"]).lower()))
         if env.get("GITHUB_STEP_SUMMARY"):
             with open(env["GITHUB_STEP_SUMMARY"], "a") as f:
                 f.write("### Change classification\n```json\n%s\n```\n" % json.dumps(result, indent=2))
