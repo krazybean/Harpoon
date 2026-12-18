@@ -53,7 +53,7 @@ Selecting `runtime` or `tauri` also selects `build`; `tauri` also selects `front
 | `tools/vm-test-guard.py`, `vm-guard-reexec.sh`, `vm-backed-tests.txt` | VM containment suite | runtime, vmworkflows | no | no |
 | any `*.sh` anywhere | `regression-vm-test-guard.sh` inventories `git ls-files '*.sh'`; syntax checks | runtime (an unknown directory is still full) | no | no |
 | `.github/workflows/stage-7-*.yml`, `stage-8-*.yml` | VM containment checks their sweep step | workflows, vmworkflows | no | no |
-| other `.github/workflows/*.yml` | `regression-lifecycle-safety.py` globs all workflows | workflows | `codeql.yml` only | `universal-dmg.yml` only |
+| other `.github/workflows/*.yml` | `regression-lifecycle-safety.py` globs all workflows | workflows | `codeql.yml` only (all languages) | `universal-dmg.yml` only |
 | `.github/dependabot.yml` | read by nothing in validation | none | no | no |
 | `tools/ci/**`, `tools/validate.sh`, `validation.yml` | the classifier and the orchestration | **all (full)** | yes | yes |
 | anything else (`init`, `.gitignore`, root `package.json`, other `tools/**`, new top-level paths) | not traced | **all (full)** | yes | yes |
@@ -63,11 +63,25 @@ and a Cargo or npm dependency update is a packaging change (the DMG job still ru
 
 ## CodeQL
 
-* JavaScript/TypeScript and Rust (self-hosted runner, no build) are unchanged and always run.
-* `Analyze (swift)` is its own job (same check name) gated by classification. It runs on `main`, on the weekly schedule, on manual runs, and on PRs that touch
-  Swift inputs, CodeQL configuration or anything unclassified. It is skipped only when classification explicitly reports `false`; a failed classification runs the analysis.
-  The analysis still compiles the real sources under the tracer. No cached binary is used.
-* The check is not required, so a skipped Swift analysis cannot block a merge, and `main` still receives the full analysis.
+Each language is analysed only when classification says its analysis inputs may have changed. `Analyze (javascript-typescript)`, `Analyze (rust)` and `Analyze (swift)` are three
+jobs with the same check names as before, each gated by `needs.classify.outputs.codeql_<language> != 'false'` (with `!cancelled()`). A job is skipped only on an explicit `false`:
+a failed classification, a cancelled one or an empty or malformed output runs the analysis. A skipped job reports "skipped", not failure or cancelled. There is no workflow-level
+path filter. Main, the weekly schedule and manual runs (`workflow_dispatch`, added in Phase 1.1) always analyse everything. Swift still compiles the real sources under the tracer; no cached binary is used.
+None of the checks is required, so a skipped analysis cannot block a merge.
+
+Analysis inputs, established from the extractor logs and SARIF rule sets of real runs (CodeQL 2.27.7), not from directory names:
+
+| Language | Reads | Selected by |
+|---|---|---|
+| JavaScript/TypeScript (`build-mode: none`) | `.js .jsx .mjs .cjs .ts .tsx .mts .cts .html .htm .xhtml .vue .hbs .ejs .njk` anywhere (including `docs/ui/**` and `harpoon/fixtures/**`); `package.json` (rule `js/insecure-dependency`); `tsconfig*.json`; the extractor also parses YAML and other JSON, but none of its 87 default rules targets them | those files, `package-lock.json`, everything under `ui/harpoon-desktop/{src,scripts}/` |
+| Rust (`build-mode: none`) | every `.rs`; `Cargo.toml` manifests (7 found, workspace loading fails offline so analysis is syntactic); 27 rules, none on manifests or data | `.rs`, `Cargo.toml`, `Cargo.lock`, toolchain pins, `.cargo/`, and everything under the six `deploy*` crates and `src-tauri/` |
+| Swift (`build-mode: manual`) | whatever `harpoon/build.sh` compiles under the tracer | `harpoon/Sources/`, `build.sh`, `MIN_MACOS`, `entitlements.plist`, any `.swift` |
+
+Every language runs for: `codeql.yml`, `.github/codeql/**`, `tools/ci/**`, the cross-language decision layers (`RuntimeClassification.swift`, `runtime_state.rs`, `lifecycle.ts`, `diskCapacity.ts`,
+`lifecycle.test.mjs`, the classification regression), any unclassified path, an empty or unreadable diff, a non-`main` base, release branches, and `push`/`schedule`/`workflow_dispatch`.
+`validate.sh` and `validation.yml` still select full *validation* but are not analysis inputs, so they no longer select CodeQL.
+An unrelated workflow (for example the Scorecard action) selects no language. If a future CodeQL release adds YAML queries to the JavaScript pack, a `codeql-action` bump
+(which changes `codeql.yml`) runs every language and surfaces it. Frontend source selects only JS/TS; Cargo changes select only Rust; Swift changes select only Swift (plus any `.js`/`.rs` file they contain, by extension).
 
 ### The roughly 40x Swift instrumentation overhead (investigated, not changed)
 

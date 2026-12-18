@@ -7,8 +7,15 @@ on:
     branches: [ "main" ]
   schedule:
     - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 # Note: shell code is not CodeQL-analyzed (CodeQL does not support shell).
+#
+# Each language is analysed only when tools/ci/classify.py says its analysis inputs may have changed (docs/ci.md). Main, the weekly
+# schedule and manual runs always analyse every language. A job is skipped only when its classification output is exactly `false`:
+# a failed, cancelled or malformed classification leaves the output empty and the analysis runs. A skipped job shows as "skipped"
+# in the Actions UI, which cannot be mistaken for a failed or cancelled analysis. No workflow-level path filter is used, so checks
+# always report. The check names are unchanged.
 permissions:
   contents: read
 
@@ -17,43 +24,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  analyze:
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      security-events: write
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - language: javascript-typescript
-            os: [self-hosted, Linux, X64, build]
-            build-mode: none
-          - language: rust
-            os: [self-hosted, Linux, X64, build]
-            build-mode: none
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
-        with:
-          category: "/language:${{ matrix.language }}"
-
-  # Swift is analysed by compiling the runtime under CodeQL's tracer (about 19 minutes). On a pull request it runs only when the
-  # change can affect that analysis (tools/ci/classify.py: Swift sources, build.sh and its inputs, any .swift file, CodeQL
-  # configuration, or anything unclassified). On main, on the weekly schedule and on manual runs it always runs. If classification
-  # fails or reports nothing, the analysis runs: it is skipped only on an explicit `false`. The check keeps the name `Analyze (swift)`.
   classify:
     name: Classify changes (CodeQL)
     runs-on: ubuntu-24.04
@@ -61,6 +31,8 @@ jobs:
     permissions:
       contents: read
     outputs:
+      codeql_js: ${{ steps.classify.outputs.codeql_js }}
+      codeql_rust: ${{ steps.classify.outputs.codeql_rust }}
       codeql_swift: ${{ steps.classify.outputs.codeql_swift }}
     steps:
       - name: Checkout repository
@@ -73,6 +45,55 @@ jobs:
         id: classify
         run: python3 -I tools/ci/classify.py --github
 
+  analyze-javascript-typescript:
+    name: Analyze (javascript-typescript)
+    needs: classify
+    if: ${{ !cancelled() && needs.classify.outputs.codeql_js != 'false' }}
+    runs-on: [self-hosted, Linux, X64, build]
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: javascript-typescript
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: "/language:javascript-typescript"
+
+  analyze-rust:
+    name: Analyze (rust)
+    needs: classify
+    if: ${{ !cancelled() && needs.classify.outputs.codeql_rust != 'false' }}
+    runs-on: [self-hosted, Linux, X64, build]
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: rust
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: "/language:rust"
+
+  # Swift is analysed by compiling the runtime under CodeQL's tracer (about 19 minutes), so it is the most valuable analysis to skip.
   analyze-swift:
     name: Analyze (swift)
     needs: classify

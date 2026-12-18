@@ -20,6 +20,13 @@ def run(paths, event="pull_request", head_ref="", base_ref=classify.MAIN_BRANCH,
 def groups(r): return set(r["groups"])
 
 
+ALL_LANGS = {"javascript-typescript", "rust", "swift"}
+JS, RS, SW = "javascript-typescript", "rust", "swift"
+
+
+def cq(r): return {k for k, v in r["codeql"].items() if v}
+
+
 class Classifier(unittest.TestCase):
     def test_documentation_only(self):
         r = run(["docs/releases/v2.0.0-rc.6.md", "README.md", "docs/ui/a.png", ".github/ISSUE_TEMPLATE/bug_report.yml"])
@@ -85,7 +92,12 @@ class Classifier(unittest.TestCase):
 
     def test_orchestration_and_classifier_changes_are_full(self):
         for p in ("tools/ci/classify.py", "tools/ci/test_ci.py", "tools/ci/gate.py", "tools/validate.sh", ".github/workflows/validation.yml"):
-            r = run([p]); self.assertTrue(r["full"], p); self.assertEqual(set(r["groups"]), ALL); self.assertTrue(r["codeql_swift"] and r["dmg"])
+            r = run([p]); self.assertTrue(r["full"], p); self.assertEqual(set(r["groups"]), ALL); self.assertTrue(r["dmg"])
+        # CodeQL: the classifier selects every language; validate.sh and validation.yml are not analysis inputs (Phase 1.1)
+        for p in ("tools/ci/classify.py", "tools/ci/gate.py", "tools/ci/test_ci.py"):
+            self.assertEqual(cq(run([p])), ALL_LANGS, p)
+        for p in ("tools/validate.sh", ".github/workflows/validation.yml"):
+            self.assertEqual(cq(run([p])), set(), p)
 
     def test_unknown_paths_are_full(self):
         for p in ("brand-new-dir/file.txt", "init", ".gitignore", "package.json", "tools/deploy-baseline/bench.py", "Makefile"):
@@ -131,6 +143,126 @@ class Classifier(unittest.TestCase):
         for ref in ("release/2.0.0", "chore/prepare-2.0.0-rc.7", "rc/7"):
             self.assertTrue(run(["docs/a.md"], head_ref=ref)["full"], ref)
         self.assertTrue(run(["docs/a.md"], base_ref="release/2.0")["full"])
+
+
+class CodeQLSelection(unittest.TestCase):
+    """Phase 1.1: per-language analysis selection. Inputs were established from extractor logs and SARIF rule sets (docs/ci.md)."""
+
+    def test_documentation_and_unrelated_workflows_skip_everything(self):
+        for p in ("README.md", "docs/releases/v2.0.0-rc.6.md", "docs/ui/a.png", ".github/workflows/scorecard.yml", ".github/workflows/deploy-git.yml",
+                  ".github/dependabot.yml", ".github/ISSUE_TEMPLATE/bug_report.yml", "tools/validate.sh", ".github/workflows/validation.yml"):
+            self.assertEqual(cq(run([p])), set(), p)
+
+    def test_javascript_inputs_wherever_they_live(self):
+        for p in ("ui/harpoon-desktop/src/App.tsx", "ui/harpoon-desktop/src/lib/x.ts", "ui/harpoon-desktop/vite.config.ts", "ui/harpoon-desktop/index.html",
+                  "ui/harpoon-desktop/scripts/version.mjs", "docs/ui/deploy-integrated/click-through.mjs", "docs/ui/deploy-prototype/index.html",
+                  "harpoon/fixtures/m9-compose/src/index.html", "ui/harpoon-desktop/package.json", "ui/harpoon-desktop/package-lock.json",
+                  "ui/harpoon-desktop/tsconfig.json", "harpoon/fixtures/m9-compose/package.json", "ui/harpoon-desktop/src/styles.css"):
+            self.assertIn(JS, cq(run([p])), p)
+        self.assertEqual(cq(run(["ui/harpoon-desktop/package-lock.json"])), {JS})
+        self.assertEqual(cq(run(["ui/harpoon-desktop/src/App.tsx"])), {JS}, "frontend source does not select Rust or Swift")
+
+    def test_rust_inputs(self):
+        for p in ("deploy-git/src/lib.rs", "ui/harpoon-desktop/src-tauri/src/main.rs", "ui/harpoon-desktop/src-tauri/Cargo.toml", "ui/harpoon-desktop/src-tauri/Cargo.lock",
+                  "deploy/Cargo.toml", "deploy-cli/Cargo.lock", "deploy-docker/fixtures/x.json", "ui/harpoon-desktop/src-tauri/tauri.conf.json"):
+            self.assertIn(RS, cq(run([p])), p)
+        self.assertEqual(cq(run(["ui/harpoon-desktop/src-tauri/Cargo.lock"])), {RS}, "a Cargo update does not select JS or Swift")
+        self.assertEqual(cq(run(["deploy-journal/src/lib.rs"])), {RS})
+
+    def test_swift_inputs(self):
+        self.assertEqual(cq(run(["harpoon/Sources/RuntimeLog.swift"])), {SW})
+        self.assertEqual(cq(run(["harpoon/build.sh"])), {SW})
+        self.assertEqual(cq(run(["docs/evidence/uc-001-vz-disk-ownership/programs/x.swift"])), {SW})
+        self.assertEqual(cq(run(["harpoon/regression-runtime-log.sh"])), set(), "a regression script is not compiled by build.sh")
+
+    def test_shared_interfaces_select_every_language(self):
+        for p in ("harpoon/Sources/RuntimeClassification.swift", "ui/harpoon-desktop/src-tauri/src/runtime_state.rs", "ui/harpoon-desktop/src/lib/lifecycle.ts",
+                  "ui/harpoon-desktop/src/lib/diskCapacity.ts", "ui/harpoon-desktop/src/lib/lifecycle.test.mjs", "harpoon/regression-runtime-classification.sh"):
+            self.assertEqual(cq(run([p])), ALL_LANGS, p)
+
+    def test_codeql_configuration_and_classifier_select_every_language(self):
+        for p in (".github/workflows/codeql.yml", ".github/codeql/codeql-config.yml", "tools/ci/classify.py"):
+            self.assertEqual(cq(run([p])), ALL_LANGS, p)
+
+    def test_unknown_paths_and_failures_select_every_language(self):
+        for p in ("brand-new-dir/file.txt", "init", ".gitignore", "Makefile"):
+            self.assertEqual(cq(run([p])), ALL_LANGS, p)
+        self.assertEqual(cq(classify.decide([], "pull_request")), ALL_LANGS, "empty diff")
+        self.assertEqual(cq(classify.decide([], "pull_request", diff_ok=False)), ALL_LANGS, "unavailable diff")
+        self.assertEqual(cq(run(["docs/a.md"], head_ref="release/2.0")), ALL_LANGS)
+        self.assertEqual(cq(run(["docs/a.md"], base_ref="other")), ALL_LANGS)
+
+    def test_main_schedule_and_manual_runs_are_unconditional(self):
+        for ev in ("push", "schedule", "workflow_dispatch", "merge_group", "release"):
+            self.assertEqual(cq(run(["docs/a.md"], event=ev)), ALL_LANGS, ev)
+            self.assertEqual(cq(classify.decide([], ev)), ALL_LANGS, ev)
+
+    def test_new_renamed_and_deleted_sources(self):
+        for status in ("A", "D", "M"):
+            self.assertEqual(cq(run(["deploy-git/src/new.rs"], status=status)), {RS}, status)
+            self.assertIn(JS, cq(run(["ui/harpoon-desktop/src/new.tsx"], status=status)), status)
+        r = classify.decide(classify.parse_changes(["R100\tdeploy-git/src/a.rs\tdocs/a.rs"]))
+        self.assertIn(RS, cq(r), "moving a Rust file out of its crate is still a Rust change")
+        r = classify.decide(classify.parse_changes(["R100\tdocs/ui/a.mjs\tdocs/ui/a.txt"]))
+        self.assertIn(JS, cq(r))
+
+    def test_mixed_language_changes_union(self):
+        self.assertEqual(cq(run(["ui/harpoon-desktop/src/App.tsx", "deploy-git/src/lib.rs"])), {JS, RS})
+        self.assertEqual(cq(run(["harpoon/Sources/RuntimeLog.swift", "deploy-git/src/lib.rs", "docs/a.md"])), {SW, RS})
+        self.assertEqual(cq(run(["docs/a.md", "mystery.bin", "deploy-git/src/lib.rs"])), ALL_LANGS)
+
+    def test_every_tracked_source_file_selects_its_language(self):
+        for f in tracked():
+            if re.search(r"\.rs$", f): self.assertIn(RS, cq(run([f])), f)
+            if re.search(r"\.swift$", f): self.assertIn(SW, cq(run([f])), f)
+            if re.search(r"\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html?|vue)$", f): self.assertIn(JS, cq(run([f])), f)
+            if re.search(r"(^|/)package(-lock)?\.json$", f): self.assertIn(JS, cq(run([f])), f)
+            if re.search(r"(^|/)Cargo\.(toml|lock)$", f): self.assertIn(RS, cq(run([f])), f)
+
+    def test_cli_output_for_workflows(self):
+        p = subprocess.run([sys.executable, os.path.join(HERE, "classify.py"), "--files-from", "-"], input="M\t.github/workflows/scorecard.yml\n", capture_output=True, text=True)
+        r = json.loads(p.stdout); self.assertEqual(cq(r), set()); self.assertEqual(r["codeql_swift"], False)
+        out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "ci-test-output-%d" % os.getpid())
+        try:
+            env = dict(os.environ, GITHUB_OUTPUT=out, GITHUB_EVENT_NAME="schedule")
+            subprocess.run([sys.executable, os.path.join(HERE, "classify.py"), "--github"], env=env, capture_output=True, text=True, cwd=ROOT, check=True)
+            with open(out) as fh: kv = dict(l.strip().split("=", 1) for l in fh if "=" in l)
+            self.assertEqual((kv["codeql_js"], kv["codeql_rust"], kv["codeql_swift"]), ("true", "true", "true"))
+        finally:
+            if os.path.exists(out): os.remove(out)
+
+
+class CodeQLWorkflow(unittest.TestCase):
+    """The workflow must fail open: an analysis is skipped only on an explicit `false`, and its check name does not change."""
+
+    def jobs(self):
+        text = read(".github/workflows/codeql.yml")
+        blocks = re.split(r"\n(?=  [a-z][a-z0-9-]*:\n)", text.split("\njobs:\n", 1)[1])
+        return {b.split(":", 1)[0].strip(): b for b in blocks}
+
+    def test_three_gated_analysis_jobs_keep_their_check_names(self):
+        jobs = self.jobs()
+        for name, out in (("Analyze (javascript-typescript)", "codeql_js"), ("Analyze (rust)", "codeql_rust"), ("Analyze (swift)", "codeql_swift")):
+            hits = [b for b in jobs.values() if ("name: %s\n" % name) in b]
+            self.assertEqual(len(hits), 1, name)
+            b = hits[0]
+            self.assertIn("needs: classify", b); self.assertIn("!cancelled()", b)
+            self.assertRegex(b, r"needs\.classify\.outputs\.%s != 'false'" % out)
+            self.assertNotIn("== 'true'", b, "must skip only on an explicit false, never require an explicit true")
+            self.assertIn("security-events: write", b); self.assertIn("category:", b)
+
+    def test_preserved_configuration(self):
+        t = read(".github/workflows/codeql.yml")
+        self.assertIn("build-mode: manual", t); self.assertIn("bash harpoon/build.sh", t); self.assertIn("languages: swift", t)
+        self.assertEqual(t.count("build-mode: none"), 2)
+        self.assertEqual(t.count("[self-hosted, Linux, X64, build]"), 2)
+        self.assertIn('cron: "0 6 * * 1"', t); self.assertIn("workflow_dispatch:", t)
+        self.assertNotRegex(t, r"(?m)^\s+paths(-ignore)?:", "no workflow-level path filter: it would stop checks reporting")
+
+    def test_classify_job_outputs_match_the_classifier(self):
+        b = self.jobs()["classify"]
+        for k in ("codeql_js", "codeql_rust", "codeql_swift"): self.assertIn("steps.classify.outputs.%s" % k, b)
+        self.assertIn("fetch-depth: 0", b)
 
 
 class Gate(unittest.TestCase):
