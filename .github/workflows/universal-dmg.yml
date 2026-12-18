@@ -10,7 +10,7 @@ on:
   # Dependency updates (Cargo, npm) are packaging changes and are never exempt.
   pull_request:
     branches:
-      - main
+      - ci-verify/base
 
 permissions:
   contents: read

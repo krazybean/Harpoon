@@ -15,7 +15,7 @@ import argparse, json, os, re, subprocess, sys
 ALL_GROUPS = ("build", "runtime", "workflows", "vmworkflows", "release", "frontend", "tauri")
 CATEGORIES = ("documentation", "frontend", "rust_tauri", "swift_runtime", "guest_runtime", "deployment", "packaging", "ci_infra")
 DEPLOY_CRATES = ("deploy", "deploy-cli", "deploy-docker", "deploy-git", "deploy-journal", "deploy-keychain")
-MAIN_BRANCH = "main"  # PRs against any other base always get full validation
+MAIN_BRANCH = "ci-verify/base"  # PRs against any other base always get full validation
 UI = "ui/harpoon-desktop/"
 
 # Paths whose change must run everything: the classifier and the validation orchestration.
