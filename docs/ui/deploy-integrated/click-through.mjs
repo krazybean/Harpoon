@@ -195,3 +195,5 @@ try {
   console.log(`\n${results.length - failed}/${results.length} checks passed`);
   process.exit(failed ? 1 : 0);
 }
+
+// verification: comment only
