@@ -2,9 +2,9 @@ name: "CodeQL"
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "ci-verify/base2" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "ci-verify/base2" ]
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:

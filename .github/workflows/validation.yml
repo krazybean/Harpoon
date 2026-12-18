@@ -7,10 +7,10 @@ name: Repository validation
 on:
   push:
     branches:
-      - main
+      - ci-verify/base2
   pull_request:
     branches:
-      - main
+      - ci-verify/base2
   workflow_dispatch:
 
 permissions:
