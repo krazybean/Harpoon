@@ -20,7 +20,9 @@ def evaluate(needs):
     if not isinstance(c, dict) or c.get("result") != "success":
         return False, "classification did not succeed: %r" % (c.get("result") if isinstance(c, dict) else "missing")
     out = c.get("outputs") or {}
-    run, full, groups = out.get("run_validation"), out.get("full"), out.get("groups")
+    run, full = out.get("run_validation"), out.get("full")
+    # GitHub drops empty-string job outputs, so "no groups" arrives as a missing key; that is only meaningful when nothing is to run.
+    groups = out.get("groups", "" if run == "false" else None)
     if run not in ("true", "false") or full not in ("true", "false") or not isinstance(groups, str):
         return False, "classification outputs missing or malformed: %r" % (out,)
     names = set(groups.split())

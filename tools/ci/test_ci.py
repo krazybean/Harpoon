@@ -147,6 +147,17 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.ok(self.needs("true", " ".join(classify.ALL_GROUPS), "true")))
         self.assertTrue(self.ok(self.needs("false", "", "false", validation="skipped")))
 
+    def test_github_omits_empty_outputs(self):
+        # observed in CI: an empty `groups` output is absent from toJSON(needs)
+        n = self.needs("false", "", "false", validation="skipped"); del n["classify"]["outputs"]["groups"]
+        self.assertTrue(self.ok(n))
+        n = self.needs("true", "runtime"); del n["classify"]["outputs"]["groups"]
+        self.assertFalse(self.ok(n), "a run without groups is malformed")
+        n = self.needs("false", "", "false", validation="success"); del n["classify"]["outputs"]["groups"]
+        self.assertFalse(self.ok(n))
+        n = self.needs("false", "", "false", validation="skipped"); n["classify"]["outputs"] = {}
+        self.assertFalse(self.ok(n), "no decision at all")
+
     def test_failed_cancelled_missing_or_skipped_required_job(self):
         for v in ("failure", "cancelled", "skipped", ""):
             self.assertFalse(self.ok(self.needs(validation=v)), v)
