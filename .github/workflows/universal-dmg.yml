@@ -6,26 +6,11 @@ name: Universal macOS DMG
 
 on:
   workflow_dispatch:
+  # No path filter: tools/ci/classify.py decides per change whether packaging can be affected (docs/ci.md).
+  # Dependency updates (Cargo, npm) are packaging changes and are never exempt.
   pull_request:
     branches:
       - main
-    paths:
-      - .github/workflows/universal-dmg.yml
-      - harpoon/build.sh
-      - harpoon/fetch-docker-cli.sh
-      - harpoon/fetch-buildx.sh
-      - harpoon/third-party/**
-      - tools/check-bundled-buildx.sh
-      - harpoon/Sources/**
-      - tools/guest-builder/**
-      - tools/release/**
-      - tools/verify-bundle.sh
-      - ui/harpoon-desktop/src-tauri/**
-      - ui/harpoon-desktop/src/**
-      - ui/harpoon-desktop/index.html
-      - ui/harpoon-desktop/package.json
-      - ui/harpoon-desktop/package-lock.json
-      - ui/harpoon-desktop/vite.config.ts
 
 permissions:
   contents: read
@@ -35,7 +20,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    name: Classify changes (DMG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      dmg: ${{ steps.classify.outputs.dmg }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changes
+        id: classify
+        run: python3 -I tools/ci/classify.py --github
+
   universal-dmg:
+    needs: classify
+    # Skipped only on an explicit `false`: a manual run, a failed classification or an empty output all build the DMG.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.classify.outputs.dmg != 'false') }}
     runs-on: macos-15
     timeout-minutes: 60
     env:

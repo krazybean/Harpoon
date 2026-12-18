@@ -1,10 +1,26 @@
 version: 2
+
+# Compatible minor and patch updates are grouped per ecosystem into one pull request. Everything else stays one
+# pull request per dependency so it can be reviewed on its own: major versions (a group with update-types never
+# includes them), the Tauri runtime, objc2 and other native bindings, rusqlite and its SQLite build, and Vite with
+# its React plugin. See docs/ci.md.
+#
+# Not covered yet (deliberately deferred to a separate maintenance task): the six deployment crates deploy, deploy-cli,
+# deploy-docker, deploy-git, deploy-journal and deploy-keychain each have their own Cargo.lock
+# and no Dependabot entry.
 updates:
   - package-ecosystem: "npm"
     directory: "/ui/harpoon-desktop"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns:
+          - "@tauri-apps/*"
+          - "vite"
+          - "@vitejs/*"
     ignore:
       # @vitejs/plugin-react 6.x declares peer vite ^8.0.0 (npm ci fails with ERESOLVE on our Vite 6: see #173).
       # Remove this when Vite is deliberately migrated to 8; plugin-react 5.x (vite ^6 to ^8) is the compatible step up.
@@ -15,8 +31,27 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns:
+          - "tauri"
+          - "tauri-*"
+          - "objc2"
+          - "objc2-*"
+          - "rusqlite"
+          - "libsqlite3-sys"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    groups:
+      # init, analyze and upload-sarif share one release train and must move together, majors included.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
+      actions-minor-patch:
+        update-types: ["minor", "patch"]
+        exclude-patterns:
+          - "github/codeql-action/*"

@@ -1,0 +1,31 @@
+Build Harpoon runtime
+Run CLI parity regression suite
+Run lifecycle isolation regression suite (private namespace, fake engine)
+Run guest stale-runtime regression (init text, sandboxed)
+Run engine ownership regression (private namespaces, no VM)
+Run runtime ownership regression (real sources, mutation-checked; no VM, no production path)
+Run installer safeguards (fixtures and a fake HOME only; never installs or removes anything)
+Run engine-level ownership checks (private namespaces, no VM; production-disk checks only on a disposable CI home)
+Run runtime state classification (Swift, Rust and UI decision layers, mutation-checked; no VM)
+Run runtime state scenarios (stand-in engine in private namespaces, including the UC-001 incident; no VM)
+Run bounded runtime logging (rotation, bounded reads, memory and time at 1 MiB / 100 MiB / 684 MB; no VM)
+Run config precedence regression (private namespace, no VM)
+Run root disk regression (private namespace, fake template, no VM)
+Run disk size regression (private namespaces, fake template, no VM)
+Run disk expansion regression (private namespaces, stand-in process, no VM)
+Run disk reclaim regression (private namespace, stand-in process, fake guest management socket, no VM)
+Run bridge connection lifecycle regression (socketpair doubles, no VM)
+Run resource safeguard regression (serial collector flood, memory admission, guest idle loop; mutation-checked, no VM)
+Run VM test containment regression (fake engines and helpers, mutation-checked, no VM)
+Run namespace disk status regression (private namespace, read-only, no VM)
+Run asset resolution regression (scratch binary, private namespaces, no VM)
+Run lifecycle safety regression suite
+Run host path translation regression suite
+Run published-port routing regression
+Run deterministic host path fuzz suite
+Run release tooling preflight
+Install reproducible frontend dependencies when needed
+Run frontend unit tests
+Build frontend
+Check Tauri Rust backend
+Run Tauri Rust backend tests
