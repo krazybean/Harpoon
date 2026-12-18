@@ -1,5 +1,9 @@
 name: Repository validation
 
+# The required status check is the `validate` job below. It always runs and reports, whatever the change:
+# classification decides which validate.sh groups run, and `validate` fails unless classification succeeded and
+# every job it required succeeded. See docs/ci.md.
+
 on:
   push:
     branches:
@@ -17,9 +21,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
+  classify:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      full: ${{ steps.classify.outputs.full }}
+      run_validation: ${{ steps.classify.outputs.run_validation }}
+      groups: ${{ steps.classify.outputs.groups }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the classifier, the gate and the validation inventory
+        run: python3 -I tools/ci/test_ci.py
+
+      - name: Classify changes
+        id: classify
+        run: python3 -I tools/ci/classify.py --github
+
+  validation:
+    name: Validation (macOS)
+    needs: classify
+    if: needs.classify.outputs.run_validation == 'true'
     runs-on: macos-15
     timeout-minutes: 35
+    env:
+      # Full validation passes "all" so it is byte-for-byte what a local `sh tools/validate.sh` runs.
+      HARPOON_VALIDATE_GROUPS: ${{ needs.classify.outputs.full == 'true' && 'all' || needs.classify.outputs.groups }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,3 +65,21 @@ jobs:
 
       - name: Run canonical validation
         run: sh tools/validate.sh
+
+  # The required check. Never filtered, never skipped.
+  validate:
+    name: validate
+    needs: [classify, validation]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Evaluate classification and required jobs
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: printf '%s' "$NEEDS_JSON" | python3 -I tools/ci/gate.py

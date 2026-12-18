@@ -34,9 +34,6 @@ jobs:
           - language: rust
             os: [self-hosted, Linux, X64, build]
             build-mode: none
-          - language: swift
-            os: macos-latest
-            build-mode: manual
 
     steps:
       - name: Checkout repository
@@ -48,11 +45,57 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # Swift is analysed by compiling the runtime under CodeQL's tracer (about 19 minutes). On a pull request it runs only when the
+  # change can affect that analysis (tools/ci/classify.py: Swift sources, build.sh and its inputs, any .swift file, CodeQL
+  # configuration, or anything unclassified). On main, on the weekly schedule and on manual runs it always runs. If classification
+  # fails or reports nothing, the analysis runs: it is skipped only on an explicit `false`. The check keeps the name `Analyze (swift)`.
+  classify:
+    name: Classify changes (CodeQL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      codeql_swift: ${{ steps.classify.outputs.codeql_swift }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changes
+        id: classify
+        run: python3 -I tools/ci/classify.py --github
+
+  analyze-swift:
+    name: Analyze (swift)
+    needs: classify
+    if: ${{ !cancelled() && needs.classify.outputs.codeql_swift != 'false' }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          languages: swift
+          build-mode: manual
+
       - name: Build Swift production runtime (manual for CodeQL)
-        if: matrix.build-mode == 'manual'
         run: bash harpoon/build.sh
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:swift"
