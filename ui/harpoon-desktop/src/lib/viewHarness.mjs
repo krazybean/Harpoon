@@ -10,10 +10,23 @@ import { DEPLOYMENTS_TOUR_KEY, DEPLOYMENTS_TOUR_VERSION, memoryStore } from "./t
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: "http://localhost/" });
-for (const k of ["window", "document", "navigator", "HTMLElement", "Element", "SVGElement", "KeyboardEvent", "MouseEvent", "Event", "Node", "getComputedStyle"]) {
-  Object.defineProperty(globalThis, k, { value: dom.window[k], configurable: true, writable: true });
+// The globals borrowed from the jsdom window. LEGACY ones stay in place after shutdown, because React work still in flight
+// when a file ends needs `window`. ADDED ones are what Driver.js (1.11+) also needs; they are put back at shutdown.
+// AbortController/AbortSignal must be jsdom's own while the tests run: jsdom's addEventListener rejects a signal made by Node's.
+const LEGACY_GLOBALS = ["window", "document", "navigator", "HTMLElement", "Element", "SVGElement", "KeyboardEvent", "MouseEvent", "Event", "Node", "getComputedStyle"];
+export const ADDED_GLOBALS = ["HTMLButtonElement", "ShadowRoot", "DOMRect", "MutationObserver", "AbortController", "AbortSignal"];
+export const DOM_GLOBALS = [...LEGACY_GLOBALS, ...ADDED_GLOBALS];
+
+/** Point the named globals at `win`. Returns a function that puts back exactly what was there (or deletes what was not). */
+export function installDomGlobals(win, keys = DOM_GLOBALS) {
+  const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  for (const k of keys) Object.defineProperty(globalThis, k, { value: win[k], configurable: true, writable: true });
+  return () => { for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
 }
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: "http://localhost/" });
+installDomGlobals(dom.window, LEGACY_GLOBALS);
+const restoreAdded = installDomGlobals(dom.window, ADDED_GLOBALS);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.requestAnimationFrame ??= (f) => setTimeout(() => f(Date.now()), 0);
 globalThis.cancelAnimationFrame ??= (id) => clearTimeout(id);
@@ -44,8 +57,8 @@ const file = join(mkdtempSync(join(tmpdir(), "hv-views-")), "views.mjs");
 writeFileSync(file, out.outputFiles[0].text);
 export const { DeployView, PortsLine, createRoot, act, createElement: h } = await import(pathToFileURL(file).href);
 export const win = dom.window;
-/** Call once all tests are done: the window's timers would otherwise keep the process running. */
-export const shutdown = () => dom.window.close();
+/** Call once all tests are done: the window's timers would otherwise keep the process running. Also puts back the globals the harness added. */
+export const shutdown = () => { dom.window.close(); restoreAdded(); };
 
 /** Type into a controlled input the way a person does: the native setter, then an input event. */
 export async function type(input, value) {
