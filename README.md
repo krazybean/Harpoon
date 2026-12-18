@@ -4,13 +4,13 @@
 
 Harpoon is a macOS app that runs Docker containers and Compose projects on your Mac and deploys applications from a local Git repository. It needs no Docker Desktop, Kubernetes or cloud account. Docker Engine runs in a small Linux VM built on Apple's Virtualization.framework, so the standard Docker CLI works against it.
 
-**[Download Harpoon 2.0.0-rc.5 for macOS (testing prerelease)](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.5/Harpoon-2.0.0-rc.5-universal.dmg)** · [Release notes](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.5) · [Latest stable: v0.1.1](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) · [Report a problem](https://github.com/krazybean/Harpoon/issues/new/choose)
+**[Download Harpoon 2.0.0-rc.6 for macOS (testing prerelease)](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.6/Harpoon-2.0.0-rc.6-universal.dmg)** · [Release notes](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.6) · [Latest stable: v0.1.1](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) · [Report a problem](https://github.com/krazybean/Harpoon/issues/new/choose)
 
-> **This is a testing prerelease, not a stable 2.0 release.** Apple Silicon is the only tested platform (macOS 12 or later). Intel is experimental and unverified. The packaged desktop app has not yet been through independent clean-install acceptance, and the two-Mac reliability campaign has not been run. Use disposable workloads and back up existing Harpoon data first. [What was tested and what is still open](docs/releases/v2.0.0-rc.5.md#acceptance-state).
+> **This is a testing prerelease, not a stable 2.0 release.** Apple Silicon is the only tested platform (macOS 12 or later). Intel is experimental and unverified. The packaged desktop app has not yet been through independent clean-install acceptance, and the two-Mac reliability campaign has not been run. Use disposable workloads and back up existing Harpoon data first. **Quit Docker Desktop before using Harpoon:** its background build service can cause intermittent connection failures to Harpoon's Docker socket (see the [rc.6 notes](docs/releases/v2.0.0-rc.6.md#known-issues-and-limitations)). [What was tested and what is still open](docs/releases/v2.0.0-rc.6.md#acceptance-and-limitations).
 
 ![Harpoon Deployments Overview: a locally running app, its address, and the recorded stages of its latest deployment](assets/screenshots/deployments-overview.png)
 
-*Deployments Overview, captured from a **development build** with local applications, not a separately accepted screenshot of the shipped rc.5 desktop. [All screenshots and their provenance](assets/screenshots/README.md).*
+*Deployments Overview, captured from a **development build** with local applications, not a separately accepted screenshot of the shipped rc.6 desktop. [All screenshots and their provenance](assets/screenshots/README.md).*
 
 [Watch the 15-second teaser](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.1/Harpoon-2.0-teaser-v2-15s.mp4): an **older rc.1 preview** that predates source deployments and storage management. It is **not** a demonstration of rc.5.
 
@@ -25,7 +25,7 @@ Everything runs on one Mac and is attended: every deployment, replacement and cl
 
 ## Get started
 
-1. **Download and verify.** Get the DMG above, then in Terminal: `shasum -a 256 Harpoon-2.0.0-rc.5-universal.dmg`. It must print `36f98939b6804562631686961654db4038d6d18d8419a69f7655d146c99a825f` (also in the release's [`SHA256SUMS`](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.5/SHA256SUMS)). If it differs, do not install.
+1. **Download and verify.** Get the DMG above, then in Terminal: `shasum -a 256 Harpoon-2.0.0-rc.6-universal.dmg`. It must print `d5af6b648d8652df24b5ee4e289e132cdf8286fca6aaa683e6bb2bdbb4125f7a` (also in the release's [`SHA256SUMS`](https://github.com/krazybean/Harpoon/releases/download/v2.0.0-rc.6/SHA256SUMS)). If it differs, do not install.
 2. **Install.** Open the DMG and drag **Harpoon.app** to **Applications**. It is Developer ID signed and notarized, so Gatekeeper should open it normally. On first launch Harpoon can add its `harpoon` and `docker` commands to new Terminal windows; this is optional and asks for an administrator password.
 3. **Start the runtime** from the desktop window, then try it in a new Terminal window:
    ```sh
@@ -48,11 +48,11 @@ Already using Harpoon? Back up `~/Library/Application Support/Harpoon` and `~/Li
 
 ## Known limits
 
-- **Testing prerelease.** See the box above and the [rc.5 notes](docs/releases/v2.0.0-rc.5.md#acceptance-state).
+- **Testing prerelease.** See the box above and the [rc.6 notes](docs/releases/v2.0.0-rc.6.md#acceptance-and-limitations).
 - **Startup.** Intermittent `VZErrorDomain 1` start failures and rare guest faults are known Virtualization.framework risks. Their cause is not established.
 - **Existing apps.** Applications deployed before the restart-policy fix do not restart automatically after Harpoon restarts until you apply the policy change ([application recovery](docs/deployment-recovery.md)).
 - **Removal.** Deleting Harpoon.app does not remove your Docker disk, deployment journal or Keychain secrets ([data and removal](docs/installation.md#data-upgrades-and-removal)).
-- **Sign-in with Google through the local alias.** A development attempt failed at the callback; start sign-in at the same address as the registered callback. See the [release notes](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.5).
+- **Sign-in with Google through the local alias.** A development attempt failed at the callback; start sign-in at the same address as the registered callback. See the [release notes](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.6).
 
 ## Report a problem or ask for a feature
 
@@ -64,6 +64,7 @@ Use [GitHub Issues](https://github.com/krazybean/Harpoon/issues/new/choose). A g
 
 | Release | Status |
 |---|---|
-| [v2.0.0-rc.5](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.5) | Current testing prerelease |
-| [v2.0.0-rc.4](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.4) | Previous testing prerelease |
+| [v2.0.0-rc.6](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.6) | Current testing prerelease |
+| [v2.0.0-rc.5](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.5) | Previous testing prerelease |
+| [v2.0.0-rc.4](https://github.com/krazybean/Harpoon/releases/tag/v2.0.0-rc.4) | Older testing prerelease |
 | [v0.1.1](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) | Latest stable (Apple Silicon) |
