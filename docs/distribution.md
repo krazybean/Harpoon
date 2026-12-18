@@ -1,6 +1,6 @@
 # Distribution
 
-**Current published desktop distribution (2026-12-01):** [v2.0.0-rc.5](releases/v2.0.0-rc.5.md) (previous: [rc.4](releases/v2.0.0-rc.4.md)) is the signed, notarized, stapled **testing prerelease** (universal DMG with `SHA256SUMS` and `SIGNING-PROVENANCE.txt`); [v0.1.1](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) remains the latest **stable** release. The standalone `0.1.0-dev` layout immediately below is **historical M11 source-build evidence**, not the current recommended download or signing state. For packaged app installation, see [Installation](installation.md).
+**Current published desktop distribution (2026-12-04):** [v2.0.0-rc.6](releases/v2.0.0-rc.6.md) (previous: [rc.5](releases/v2.0.0-rc.5.md)) is the signed, notarized, stapled **testing prerelease** (universal DMG with `SHA256SUMS` and `SIGNING-PROVENANCE.txt`); [v0.1.1](https://github.com/krazybean/Harpoon/releases/tag/v0.1.1) remains the latest **stable** release. The standalone `0.1.0-dev` layout immediately below is **historical M11 source-build evidence**, not the current recommended download or signing state. For packaged app installation, see [Installation](installation.md).
 
 See [Installation](installation.md) for usage and [Architecture — Distribution (M11)](architecture.md#distribution-m11) for layout.
 
